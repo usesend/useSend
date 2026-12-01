@@ -50,6 +50,7 @@ Webhooks allow you to receive HTTP POST requests to your server when events occu
 | `email.suppressed`        | Email was suppressed (recipient on suppression list) |
 | `email.opened`            | Recipient opened the email                           |
 | `email.clicked`           | Recipient clicked a link in the email                |
+| `email.received`          | Mail received on a verified domain                   |
 
 ### Contact events
 
@@ -444,6 +445,27 @@ Includes click tracking details:
     ip?: string;           // IP address
     platform?: string;     // Detected platform
   }
+}
+```
+
+#### email.received
+
+Sent when mail arrives at an address on a verified domain. The body is not included. Read it in the dashboard under **Inbound**.
+
+```typescript
+{
+  id: number;              // Inbound email ID
+  domainId: number;        // Verified domain that received it
+  from: string;            // Sender address
+  to: string[];            // Recipient addresses
+  subject: string | null;
+  receivedAt: string;      // ISO timestamp
+  rsvp: {                  // Set for calendar replies, otherwise null
+    method: string;        // "REPLY"
+    status: "accepted" | "tentative" | "declined";
+    eventUid: string | null;
+    attendee: string | null;
+  } | null;
 }
 ```
 

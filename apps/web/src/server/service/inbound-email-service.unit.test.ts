@@ -1,5 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 
+const s3Send = vi.hoisted(() => vi.fn());
+
+vi.mock("@aws-sdk/client-s3", () => ({
+  S3Client: class {
+    send = s3Send;
+  },
+  GetObjectCommand: class {
+    constructor(public input: unknown) {}
+  },
+}));
+
 vi.mock("~/env", () => ({
   env: {
     AWS_DEFAULT_REGION: "ap-south-1",
@@ -15,7 +26,12 @@ vi.mock("~/server/db", () => ({
   },
 }));
 
+vi.mock("~/server/service/webhook-service", () => ({
+  WebhookService: { emit: vi.fn().mockResolvedValue(undefined) },
+}));
+
 import { db } from "~/server/db";
+import { WebhookService } from "~/server/service/webhook-service";
 import {
   storeInboundNotification,
   type SesInboundNotification,
@@ -38,6 +54,41 @@ function notification(
     },
   };
 }
+
+function mockS3Object(mime: string) {
+  s3Send.mockResolvedValueOnce({
+    Body: {
+      transformToByteArray: async () => new Uint8Array(Buffer.from(mime)),
+    },
+  });
+}
+
+const calendarReplyMime = [
+  "From: Guest <guest@example.com>",
+  "To: host@app.hireg.ai",
+  "Subject: Accepted: Standup",
+  "Date: Tue, 1 Dec 2026 10:00:00 +0000",
+  "Message-ID: <reply-1@example.com>",
+  "MIME-Version: 1.0",
+  'Content-Type: multipart/mixed; boundary="BOUND"',
+  "",
+  "--BOUND",
+  "Content-Type: text/plain; charset=utf-8",
+  "",
+  "Guest has accepted this invitation.",
+  "--BOUND",
+  'Content-Type: text/calendar; method=REPLY; charset=utf-8',
+  "",
+  "BEGIN:VCALENDAR",
+  "METHOD:REPLY",
+  "BEGIN:VEVENT",
+  "UID:standup-123@example.com",
+  "ATTENDEE;PARTSTAT=ACCEPTED;CN=Guest:mailto:guest@example.com",
+  "END:VEVENT",
+  "END:VCALENDAR",
+  "--BOUND--",
+  "",
+].join("\r\n");
 
 describe("storeInboundNotification", () => {
   it("ignores a bucket that is not the configured inbound bucket", async () => {
@@ -85,5 +136,68 @@ describe("storeInboundNotification", () => {
       status: "ignored",
       reason: "no verified domain for recipients",
     });
+  });
+
+  it("stores an RSVP reply and emits email.received", async () => {
+    vi.mocked(db.domain.findMany).mockResolvedValueOnce([
+      { id: 3, teamId: 7 },
+    ] as never);
+    vi.mocked(db.inboundEmail.create).mockResolvedValueOnce({ id: 42 } as never);
+    mockS3Object(calendarReplyMime);
+
+    const result = await storeInboundNotification(notification());
+
+    expect(result).toEqual({ status: "stored", count: 1 });
+    expect(db.inboundEmail.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        teamId: 7,
+        domainId: 3,
+        subject: "Accepted: Standup",
+        calendarMethod: "REPLY",
+        rsvpStatus: "accepted",
+        rsvpAttendee: "guest@example.com",
+        eventUid: "standup-123@example.com",
+      }),
+    });
+    expect(WebhookService.emit).toHaveBeenCalledWith(
+      7,
+      "email.received",
+      expect.objectContaining({
+        id: 42,
+        domainId: 3,
+        rsvp: expect.objectContaining({ status: "accepted" }),
+      }),
+      { domainId: 3 },
+    );
+  });
+
+  it("stores a plain message with no RSVP fields", async () => {
+    vi.mocked(db.domain.findMany).mockResolvedValueOnce([
+      { id: 3, teamId: 7 },
+    ] as never);
+    vi.mocked(db.inboundEmail.create).mockResolvedValueOnce({ id: 43 } as never);
+    mockS3Object(
+      [
+        "From: a@example.com",
+        "To: support@app.hireg.ai",
+        "Subject: Hi",
+        "Content-Type: text/plain; charset=utf-8",
+        "",
+        "Just a note.",
+        "",
+      ].join("\r\n"),
+    );
+
+    await storeInboundNotification(notification());
+
+    expect(db.inboundEmail.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ rsvpStatus: null, calendarMethod: null }),
+    });
+    expect(WebhookService.emit).toHaveBeenCalledWith(
+      7,
+      "email.received",
+      expect.objectContaining({ rsvp: null }),
+      { domainId: 3 },
+    );
   });
 });

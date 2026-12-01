@@ -26,6 +26,7 @@ export const EmailEvents = [
   "email.complained",
   "email.failed",
   "email.cancelled",
+  "email.received",
   "email.suppressed",
   "email.opened",
   "email.clicked",
@@ -153,6 +154,24 @@ export type EmailClickedPayload = EmailBasePayload & {
   };
 };
 
+/** A calendar reply (accept, tentative, decline) found in a received message. */
+export type CalendarRsvp = {
+  method: string;
+  status: "accepted" | "tentative" | "declined";
+  eventUid?: string | null;
+  attendee?: string | null;
+};
+
+export type EmailReceivedPayload = {
+  id: number;
+  domainId: number;
+  from: string;
+  to: Array<string>;
+  subject?: string | null;
+  receivedAt: string;
+  rsvp: CalendarRsvp | null;
+};
+
 export type WebhookTestPayload = {
   test: boolean;
   webhookId: string;
@@ -173,6 +192,7 @@ export type EmailEventPayloadMap = {
   "email.suppressed": EmailSuppressedPayload;
   "email.opened": EmailOpenedPayload;
   "email.clicked": EmailClickedPayload;
+  "email.received": EmailReceivedPayload;
 };
 
 export type DomainEventPayloadMap = {

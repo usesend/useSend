@@ -5,6 +5,10 @@ import { env } from "~/env";
 import { getAwsCredentialOptions } from "~/server/aws/credentials";
 import { db } from "~/server/db";
 import { logger } from "~/server/logger/log";
+import { parseCalendarRsvp } from "~/server/service/calendar-rsvp";
+import { WebhookService } from "~/server/service/webhook-service";
+import type { CalendarRsvp } from "@usesend/lib/src/webhook/webhook-events";
+import type { ParsedMail } from "mailparser";
 
 /** Body of an SNS notification sent by an SES receipt rule with an S3 action. */
 export interface SesInboundNotification {
@@ -100,11 +104,12 @@ export async function storeInboundNotification(
   const fromAddress =
     parsed.from?.value[0]?.address ?? notification.mail.source ?? "";
   const receivedAt = parsed.date ?? new Date();
+  const rsvp = findCalendarRsvp(parsed);
 
   let count = 0;
   for (const domain of domains) {
     try {
-      await db.inboundEmail.create({
+      const row = await db.inboundEmail.create({
         data: {
           teamId: domain.teamId,
           domainId: domain.id,
@@ -114,12 +119,27 @@ export async function storeInboundNotification(
           subject: parsed.subject ?? null,
           text: parsed.text ?? null,
           html: typeof parsed.html === "string" ? parsed.html : null,
+          calendarMethod: rsvp?.method ?? null,
+          rsvpStatus: rsvp?.status ?? null,
+          rsvpAttendee: rsvp?.attendee ?? null,
+          eventUid: rsvp?.eventUid ?? null,
           s3Bucket: action.bucketName,
           s3Key: action.objectKey,
           receivedAt,
         },
       });
       count++;
+
+      await emitReceived({
+        teamId: domain.teamId,
+        domainId: domain.id,
+        emailId: row.id,
+        from: fromAddress,
+        to: toAddresses,
+        subject: parsed.subject ?? null,
+        receivedAt,
+        rsvp,
+      });
     } catch (e) {
       // Same message delivered twice (SNS retries): the unique key rejects it.
       if (
@@ -138,4 +158,55 @@ export async function storeInboundNotification(
   );
 
   return { status: "stored", count };
+}
+
+/** Finds an invitation reply in the message's calendar part, if there is one. */
+function findCalendarRsvp(parsed: ParsedMail): CalendarRsvp | null {
+  for (const attachment of parsed.attachments ?? []) {
+    if (
+      attachment.contentType === "text/calendar" ||
+      attachment.contentType === "application/ics"
+    ) {
+      const rsvp = parseCalendarRsvp(attachment.content.toString("utf8"));
+      if (rsvp) return rsvp;
+    }
+  }
+  return null;
+}
+
+/**
+ * Emits email.received to the team's webhooks. A failed emit is logged and
+ * does not fail the request, because the message is already stored.
+ */
+async function emitReceived(input: {
+  teamId: number;
+  domainId: number;
+  emailId: number;
+  from: string;
+  to: string[];
+  subject: string | null;
+  receivedAt: Date;
+  rsvp: CalendarRsvp | null;
+}) {
+  try {
+    await WebhookService.emit(
+      input.teamId,
+      "email.received",
+      {
+        id: input.emailId,
+        domainId: input.domainId,
+        from: input.from,
+        to: input.to,
+        subject: input.subject,
+        receivedAt: input.receivedAt.toISOString(),
+        rsvp: input.rsvp,
+      },
+      { domainId: input.domainId },
+    );
+  } catch (e) {
+    logger.error(
+      { err: e, emailId: input.emailId },
+      "Failed to emit email.received webhook",
+    );
+  }
 }

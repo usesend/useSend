@@ -277,6 +277,12 @@ model InboundEmail {
   subject      String?
   text         String?  @db.Text
   html         String?  @db.Text
+  /// Calendar METHOD of a text/calendar part (REPLY for an RSVP).
+  calendarMethod String?
+  /// accepted | tentative | declined, set for calendar replies.
+  rsvpStatus   String?
+  rsvpAttendee String?
+  eventUid     String?
   s3Bucket     String
   s3Key        String
   receivedAt   DateTime

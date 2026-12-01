@@ -18,6 +18,7 @@ import {
   GaugeIcon,
   UserRoundX,
   Webhook,
+  Inbox,
 } from "lucide-react";
 import { signOut } from "next-auth/react";
 
@@ -75,6 +76,11 @@ const generalItems = [
     title: "Suppressions",
     url: "/suppressions",
     icon: UserRoundX,
+  },
+  {
+    title: "Inbound",
+    url: "/inbound",
+    icon: Inbox,
   },
 ];
 
