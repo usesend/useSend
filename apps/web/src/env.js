@@ -39,6 +39,10 @@ export const env = createEnv({
     GOOGLE_CLIENT_SECRET: z.string().optional(),
     AWS_SES_ENDPOINT: z.string().optional(),
     AWS_SNS_ENDPOINT: z.string().optional(),
+    /// S3 bucket where SES stores raw inbound mail (receipt rule S3 action).
+    SES_INBOUND_BUCKET: z.string().optional(),
+    /// SNS topic ARN that receives SES inbound notifications.
+    SES_INBOUND_TOPIC_ARN: z.string().optional(),
     SNS_SIGNATURE_VERIFICATION: z
       .enum(["enforce", "log-only"])
       .default("enforce"),
@@ -127,6 +131,8 @@ export const env = createEnv({
     AWS_DEFAULT_REGION: process.env.AWS_DEFAULT_REGION,
     AWS_SES_ENDPOINT: process.env.AWS_SES_ENDPOINT,
     AWS_SNS_ENDPOINT: process.env.AWS_SNS_ENDPOINT,
+    SES_INBOUND_BUCKET: process.env.SES_INBOUND_BUCKET,
+    SES_INBOUND_TOPIC_ARN: process.env.SES_INBOUND_TOPIC_ARN,
     SNS_SIGNATURE_VERIFICATION: process.env.SNS_SIGNATURE_VERIFICATION,
     API_RATE_LIMIT: process.env.API_RATE_LIMIT,
     AUTH_EMAIL_RATE_LIMIT: process.env.AUTH_EMAIL_RATE_LIMIT,

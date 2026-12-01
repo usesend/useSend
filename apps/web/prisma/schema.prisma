@@ -150,6 +150,7 @@ model Team {
   sendingPausedAt  DateTime?
   teamUsers        TeamUser[]
   domains          Domain[]
+  inboundEmails    InboundEmail[]
   apiKeys          ApiKey[]
   emails           Email[]
   contactBooks     ContactBook[]
@@ -262,6 +263,29 @@ model Domain {
   updatedAt     DateTime     @updatedAt
   team          Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
   apiKeys       ApiKey[]
+  inboundEmails InboundEmail[]
+}
+
+/// Mail received by SES on a verified domain (stored after parsing the raw message in S3).
+model InboundEmail {
+  id           Int      @id @default(autoincrement())
+  teamId       Int
+  domainId     Int
+  sesMessageId String
+  fromAddress  String
+  toAddresses  String[]
+  subject      String?
+  text         String?  @db.Text
+  html         String?  @db.Text
+  s3Bucket     String
+  s3Key        String
+  receivedAt   DateTime
+  createdAt    DateTime @default(now())
+  team         Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  domain       Domain   @relation(fields: [domainId], references: [id], onDelete: Cascade)
+
+  @@unique([domainId, sesMessageId])
+  @@index([teamId, receivedAt])
 }
 
 enum ApiPermission {
