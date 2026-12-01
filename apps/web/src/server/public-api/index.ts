@@ -32,6 +32,11 @@ import emailTimeSeries from "./api/analytics/email-time-series";
 import reputationMetricsData from "./api/analytics/reputation-metrics-data";
 import bulkAddContactsHandle from "./api/contacts/bulk-add-contacts";
 import bulkDeleteContacts from "./api/contacts/bulk-delete-contacts";
+import getTemplates from "./api/templates/get-templates";
+import createTemplate from "./api/templates/create-template";
+import getTemplate from "./api/templates/get-template";
+import updateTemplate from "./api/templates/update-template";
+import deleteTemplate from "./api/templates/delete-template";
 
 
 export const app = getApp();
@@ -80,5 +85,12 @@ deleteCampaignHandle(app);
 /**Analytics related APIs */
 emailTimeSeries(app);
 reputationMetricsData(app);
+
+/**Template related APIs */
+getTemplates(app);
+createTemplate(app);
+getTemplate(app);
+updateTemplate(app);
+deleteTemplate(app);
 
 export default app;
