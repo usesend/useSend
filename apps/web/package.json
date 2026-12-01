@@ -43,6 +43,7 @@
     "@hono/zod-openapi": "^0.10.0",
     "@hookform/resolvers": "5.0.1",
     "@isaacs/ttlcache": "^1.4.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@prisma/client": "^6.6.0",
     "@t3-oss/env-nextjs": "^0.13.0",
     "@tanstack/react-query": "^5.100.10",
@@ -104,6 +105,7 @@
     "@typescript-eslint/parser": "^8.31.0",
     "@usesend/eslint-config": "workspace:*",
     "@usesend/typescript-config": "workspace:*",
+    "@vitest/coverage-v8": "^4.1.11",
     "eslint": "^8.57.1",
     "eslint-config-next": "^15.5.18",
     "postcss": "^8.5.14",
@@ -112,8 +114,7 @@
     "tailwindcss": "^4.1.0",
     "typescript": "^5.8.3",
     "vite-tsconfig-paths": "^5.1.4",
-    "vitest": "^4.1.11",
-    "@vitest/coverage-v8": "^4.1.11"
+    "vitest": "^4.1.11"
   },
   "overrides": {
     "react-is": "^19.0.0-rc-69d4b800-20241021"
