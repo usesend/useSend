@@ -101,7 +101,7 @@ export default function DomainItemPage({
         <p>Loading...</p>
       ) : (
         <div className="flex flex-col gap-8">
-          <div className="flex justify-between items-center">
+          <div className="flex justify-between items-center gap-4">
             <div className="flex items-center  gap-4">
               {/* <div className="flex items-center gap-4">
               <H1>{domainQuery.data?.name}</H1>
