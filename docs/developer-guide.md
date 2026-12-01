@@ -65,6 +65,13 @@ Common fields:
 | `templateId`, `variables` | string, object | Send a dashboard template |
 | `scheduledAt` | string | Schedule for later |
 
+When `templateId` is set, the template's subject and body are used. `variables` fill `{{KEY}}` placeholders in both. The body depends on how the template was made:
+
+- Templates built in the dashboard editor render from their editor content.
+- Templates created as HTML (for example through `POST /api/v1/templates` or migrated from another provider) have no editor content. Their stored HTML is sent as-is, with `{{KEY}}` placeholders filled from `variables`.
+
+Placeholders are matched exactly, so use `{{KEY}}`. Resend-style triple braces (`{{{KEY}}}`) leave stray `{` and `}` around the value.
+
 ### Get an email
 
 ```bash
