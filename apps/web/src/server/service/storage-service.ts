@@ -29,6 +29,10 @@ const getClient = () => {
         secretAccessKey: env.S3_COMPATIBLE_SECRET_KEY,
       },
       forcePathStyle: true, // needed for minio
+      // SDK v3 adds default checksums to requests. Cloudflare R2 and presigned
+      // browser uploads reject or mishandle them, so only send when required.
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
     });
   }
 
