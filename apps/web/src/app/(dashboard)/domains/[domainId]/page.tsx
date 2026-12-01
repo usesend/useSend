@@ -20,7 +20,7 @@ import {
   TableRow,
 } from "@usesend/ui/src/table";
 import { TextWithCopyButton } from "@usesend/ui/src/text-with-copy";
-import React, { use } from "react";
+import React, { use, useEffect } from "react";
 import { Switch } from "@usesend/ui/src/switch";
 import DeleteDomain from "./delete-domain";
 import SendTestMail from "./send-test-mail";
@@ -51,6 +51,8 @@ export default function DomainItemPage({
   );
 
   const verifyQuery = api.domain.startVerification.useMutation();
+  const dodomainEnabledQuery = api.domain.dodomainEnabled.useQuery();
+  const dodomainSession = api.domain.createDodomainSession.useMutation();
 
   const handleVerify = () => {
     verifyQuery.mutate(
@@ -62,6 +64,36 @@ export default function DomainItemPage({
       },
     );
   };
+
+  const handleDodomain = () => {
+    dodomainSession.mutate(
+      { id: Number(domainId) },
+      {
+        onSuccess: ({ connectUrl }) => {
+          window.location.href = connectUrl;
+        },
+        onError: (error) => {
+          toast.error(error.message || "Could not start the DNS setup");
+        },
+      },
+    );
+  };
+
+  // The hosted DNS setup sends the user back here. Run the usual
+  // verification once, then drop the marker from the URL.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("dodomain") !== "returned") return;
+
+    params.delete("dodomain");
+    const query = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}${query ? `?${query}` : ""}`,
+    );
+    handleVerify();
+  }, []);
 
   return (
     <div>
@@ -99,6 +131,21 @@ export default function DomainItemPage({
               </div>
             </div>
             <div className="flex gap-4">
+              {dodomainEnabledQuery.data &&
+              domainQuery.data &&
+              domainQuery.data.status !== DomainStatus.SUCCESS ? (
+                <div>
+                  <Button
+                    variant="outline"
+                    onClick={handleDodomain}
+                    disabled={dodomainSession.isPending}
+                  >
+                    {dodomainSession.isPending
+                      ? "Opening..."
+                      : "Set up DNS with doDomain"}
+                  </Button>
+                </div>
+              ) : null}
               <div>
                 <Button variant="outline" onClick={handleVerify}>
                   {domainQuery.data?.isVerifying
