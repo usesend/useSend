@@ -284,7 +284,23 @@ Each message stores the sender, recipients, subject, text and HTML bodies, the S
 ### Reading received mail
 
 - **Dashboard:** open **Inbound** in the sidebar. Click a row to read the message. HTML renders in a sandboxed frame.
-- **API:** there is no public REST endpoint for inbound mail yet. Use the `email.received` webhook to process messages in your own system.
+- **API:** list and read received mail with the REST endpoints below. The `email.received` webhook still pushes each message as it arrives.
+
+List received mail, newest first. The list omits bodies. Filter by domain with `domainId`:
+
+```bash
+curl "https://sendg.up.railway.app/api/v1/inbound?page=1&limit=20&domainId=2" \
+  -H "Authorization: Bearer us_xxx"
+```
+
+Read one message, including `text` and `html`:
+
+```bash
+curl https://sendg.up.railway.app/api/v1/inbound/42 \
+  -H "Authorization: Bearer us_xxx"
+```
+
+A key restricted to one domain only sees mail for that domain. Other messages return `404`.
 
 ---
 
@@ -525,8 +541,9 @@ The current tools cover:
 | Campaigns | List, create, get, delete, schedule, pause, resume |
 | Analytics | Email time series, reputation metrics |
 | Templates | List, create, get, update, delete |
+| Inbound | List received mail, get one message |
 
-Webhooks, suppressions, and API key management are not exposed as tools yet. Inbound mail has no tool either. Use the `email.received` webhook for that.
+Webhooks, suppressions, and API key management are not exposed as tools yet.
 
 ### Example session
 
