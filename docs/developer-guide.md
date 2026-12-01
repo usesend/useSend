@@ -1,6 +1,6 @@
 # useSend developer guide
 
-This guide covers sending email (REST API, `usesend-js` SDK, SMTP), receiving email, calendar RSVP replies, and webhooks. Examples use the deployed instance `https://sendg.up.railway.app`. Replace it with your own base URL.
+This guide covers sending email (REST API, `usesend-js` SDK, SMTP), receiving email, calendar RSVP replies, webhooks, and the MCP server. Examples use the deployed instance `https://sendg.up.railway.app`. Replace it with your own base URL.
 
 Placeholders used below:
 
@@ -408,7 +408,7 @@ Respond with a `2xx` status once you have handled the event. Other responses are
 {
   "id": "clx...",
   "type": "email.received",
-  "version": null,
+  "version": "2026-01-18",
   "createdAt": "2026-12-01T14:30:00.000Z",
   "teamId": 1,
   "attempt": 1,
@@ -434,7 +434,7 @@ Top-level fields: `id` is the webhook call ID (the same value as `X-UseSend-Call
 {
   "id": "clx...",
   "type": "email.rsvp",
-  "version": null,
+  "version": "2026-01-18",
   "createdAt": "2026-12-01T14:30:00.000Z",
   "teamId": 1,
   "attempt": 1,
@@ -482,11 +482,121 @@ To receive RSVPs, subscribe your webhook to `email.rsvp`. Use `email.received` i
 
 ---
 
-## 8. Troubleshooting
+## 8. MCP server
+
+The MCP server lets AI assistants and MCP clients call the useSend API as tools. It is hosted with the web app.
+
+| Setting | Value |
+| --- | --- |
+| Endpoint | `https://sendg.up.railway.app/api/mcp` |
+| Transport | MCP Streamable HTTP. The server is stateless and issues no session ID |
+| Auth | `Authorization: Bearer us_xxx`, the same API key as the REST API |
+
+Each tool call runs the matching REST endpoint with the same authentication, validation, and rate limits. If the API rejects a call, the tool result contains the API's error body and `isError` is `true`.
+
+### Client configuration
+
+Clients that take a remote server URL and headers use this format. Cursor's `mcp.json` is one example.
+
+```json
+{
+  "mcpServers": {
+    "usesend": {
+      "url": "https://sendg.up.railway.app/api/mcp",
+      "headers": { "Authorization": "Bearer us_xxx" }
+    }
+  }
+}
+```
+
+### Tools
+
+Each REST operation is one tool, generated from the public API's OpenAPI document. Tool names combine the HTTP method and path, for example `post_emails`, `get_emails_emailId`, and `get_templates_id`.
+
+Each tool takes one JSON object. It combines the path parameters, the query parameters, and the request body fields. Path parameters are required.
+
+The current tools cover:
+
+| Area | Operations |
+| --- | --- |
+| Emails | Send, send batch, get, list, update, cancel scheduled |
+| Domains | List, create, get, verify, delete |
+| Contact books and contacts | Full CRUD, bulk create and delete |
+| Campaigns | List, create, get, delete, schedule, pause, resume |
+| Analytics | Email time series, reputation metrics |
+| Templates | List, create, get, update, delete |
+
+Webhooks, suppressions, and API key management are not exposed as tools yet. Inbound mail has no tool either. Use the `email.received` webhook for that.
+
+### Example session
+
+The server uses Server-Sent Events framing for responses. Each response is an `event: message` line followed by a `data:` line that holds the JSON-RPC response. MCP clients handle this for you. The raw HTTP calls below show the protocol.
+
+Every request needs these headers:
+
+```
+Authorization: Bearer us_xxx
+Content-Type: application/json
+Accept: application/json, text/event-stream
+MCP-Protocol-Version: 2025-06-18
+```
+
+List the tools:
+
+```bash
+curl -X POST https://sendg.up.railway.app/api/mcp \
+  -H "Authorization: Bearer us_xxx" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2025-06-18" \
+  -d '{ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }'
+```
+
+Send an email with the `post_emails` tool:
+
+```bash
+curl -X POST https://sendg.up.railway.app/api/mcp \
+  -H "Authorization: Bearer us_xxx" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "MCP-Protocol-Version: 2025-06-18" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "tools/call",
+    "params": {
+      "name": "post_emails",
+      "arguments": {
+        "from": "noreply@app.hireg.ai",
+        "to": ["user@example.com"],
+        "subject": "Welcome",
+        "text": "Hello from MCP"
+      }
+    }
+  }'
+```
+
+The tool result contains the same JSON that the REST endpoint returns, such as `{"emailId": "..."}`.
+
+### Errors
+
+| Case | Response |
+| --- | --- |
+| No key, or a wrong key | HTTP `401` with a `WWW-Authenticate` header |
+| Unknown tool name | Tool result with `isError: true` |
+| Missing path parameter | Tool result with `isError: true` and the parameter name |
+| REST API rejects the request | Tool result with `isError: true` and the API's error body |
+
+---
+
+## 9. Troubleshooting
 
 | Symptom | Likely cause |
 | --- | --- |
 | `401` from the API | Missing or wrong `Authorization` header |
+| `401` from `/api/mcp` | Missing or invalid Bearer key |
+| MCP tool result has `isError: true` | The REST API rejected the call. Read the error body in the result |
+| MCP tool is missing | It is not exposed yet. See the limits in section 8 |
 | Send fails with a domain error | The `from` domain is not verified |
 | Webhook signature check fails | Verifying parsed JSON instead of the raw body, or the wrong secret |
 | Webhook timestamp rejected | Server clock is off by more than 5 minutes |
