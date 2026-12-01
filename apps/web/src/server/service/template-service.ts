@@ -23,7 +23,13 @@ const templateSelect = {
 } as const;
 
 /** Render HTML from editor JSON, or fall back to the raw HTML given. */
-async function resolveHtml(input: TemplateInput): Promise<string | undefined> {
+/**
+ * Works out the `html` an update should write. Returns undefined when the
+ * caller passed neither content nor html, so the stored body is left alone.
+ */
+export async function resolveTemplateHtml(
+  input: Pick<TemplateInput, "content" | "html">,
+): Promise<string | undefined> {
   if (input.content) {
     let json: unknown;
     try {
@@ -84,7 +90,7 @@ export async function createTemplate(teamId: number, input: TemplateInput) {
       message: "name and subject are required",
     });
   }
-  const html = await resolveHtml(input);
+  const html = await resolveTemplateHtml(input);
   return db.template.create({
     data: {
       teamId,
@@ -104,7 +110,7 @@ export async function updateTemplate(
 ) {
   await getTemplate(teamId, id);
 
-  const html = await resolveHtml(input);
+  const html = await resolveTemplateHtml(input);
   return db.template.update({
     where: { id },
     data: {

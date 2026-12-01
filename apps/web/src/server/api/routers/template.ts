@@ -1,6 +1,5 @@
 import { Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
-import { EmailRenderer } from "@usesend/email-editor/src/renderer";
 import { z } from "zod";
 import { env } from "~/env";
 import {
@@ -9,6 +8,7 @@ import {
   templateProcedure,
 } from "~/server/api/trpc";
 import { nanoid } from "~/server/nanoid";
+import { resolveTemplateHtml } from "~/server/service/template-service";
 import {
   getDocumentUploadUrl,
   isStorageConfigured,
@@ -78,24 +78,22 @@ export const templateRouter = createTRPCRouter({
         name: z.string().optional(),
         subject: z.string().optional(),
         content: z.string().optional(),
+        // Raw HTML, for templates that have no editor content.
+        html: z.string().optional(),
       }),
     )
     .mutation(async ({ ctx: { db }, input }) => {
       const { templateId, ...data } = input;
-      let html: string | null = null;
 
-      if (data.content) {
-        const jsonContent = data.content ? JSON.parse(data.content) : null;
-
-        const renderer = new EmailRenderer(jsonContent);
-        html = await renderer.render();
-      }
+      // Only touch the stored body when content or html was sent. A rename
+      // must not clear an HTML-only template.
+      const html = await resolveTemplateHtml(data);
 
       const template = await db.template.update({
         where: { id: templateId },
         data: {
           ...data,
-          html,
+          ...(html !== undefined && { html }),
         },
       });
       return template;

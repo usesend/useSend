@@ -27,6 +27,7 @@ import {
   deleteTemplate,
   getTemplate,
   listTemplates,
+  resolveTemplateHtml,
   updateTemplate,
 } from "~/server/service/template-service";
 
@@ -124,3 +125,46 @@ describe("template-service", () => {
     });
   });
 });
+
+describe("resolveTemplateHtml", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    render.mockResolvedValue("<p>rendered</p>");
+  });
+
+  it("returns undefined when neither content nor html is given", async () => {
+    expect(await resolveTemplateHtml({})).toBeUndefined();
+  });
+
+  it("keeps raw html as-is when there is no editor content", async () => {
+    expect(await resolveTemplateHtml({ html: "<p>raw</p>" })).toBe("<p>raw</p>");
+    expect(render).not.toHaveBeenCalled();
+  });
+
+  it("renders the HTML from editor content when given", async () => {
+    const json = JSON.stringify({ type: "doc", content: [] });
+    expect(await resolveTemplateHtml({ content: json })).toBe("<p>rendered</p>");
+    expect(render).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects editor content that is not valid JSON", async () => {
+    await expect(resolveTemplateHtml({ content: "{nope" })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+  });
+});
+
+describe("updateTemplate keeps the stored body on a rename", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(db.template.findFirst).mockResolvedValue({ id: "t1" } as never);
+  });
+
+  it("does not write html when only the name changes", async () => {
+    await updateTemplate(1, "t1", { name: "Renamed" });
+    const data = vi.mocked(db.template.update).mock.calls[0]?.[0]?.data as Record<string, unknown>;
+    expect(data).toEqual({ name: "Renamed" });
+    expect(data).not.toHaveProperty("html");
+  });
+});
+

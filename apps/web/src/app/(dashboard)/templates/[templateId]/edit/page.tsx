@@ -3,6 +3,7 @@
 import { api } from "~/trpc/react";
 import { Spinner } from "@usesend/ui/src/spinner";
 import { Input } from "@usesend/ui/src/input";
+import { Textarea } from "@usesend/ui/src/textarea";
 import { Editor } from "@usesend/email-editor";
 import { useState } from "react";
 import { Template } from "@prisma/client";
@@ -52,7 +53,120 @@ export default function EditTemplatePage({
     return <div>Template not found</div>;
   }
 
+  // Templates imported as HTML have no editor content to show.
+  if (!template.content) {
+    return <HtmlTemplateEditor template={template} />;
+  }
+
   return <TemplateEditor template={template} />;
+}
+
+/**
+ * Edits a template that only has HTML (for example one created through the
+ * API). The visual editor can't open it, so the HTML is edited directly.
+ */
+function HtmlTemplateEditor({
+  template,
+}: {
+  template: Template & { imageUploadSupported: boolean };
+}) {
+  const utils = api.useUtils();
+
+  const [html, setHtml] = useState(template.html ?? "");
+  const [isSaving, setIsSaving] = useState(false);
+  const [name, setName] = useState(template.name);
+  const [subject, setSubject] = useState(template.subject);
+
+  const updateTemplateMutation = api.template.updateTemplate.useMutation({
+    onSuccess: () => {
+      utils.template.getTemplate.invalidate();
+      setIsSaving(false);
+    },
+    onError: (e) => {
+      setIsSaving(false);
+      toast.error(e.message);
+    },
+  });
+
+  const saveHtml = useDebouncedCallback((value: string) => {
+    updateTemplateMutation.mutate({ templateId: template.id, html: value });
+  }, 1000);
+
+  return (
+    <div className="p-4 container mx-auto">
+      <div className="mx-auto">
+        <div className="mb-4 flex justify-between items-center w-full sm:w-[700px] mx-auto">
+          <div className="flex items-center gap-3">
+            <Link href="/templates">
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+            <Input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className=" border-0 focus:ring-0 focus:outline-none px-0.5 w-full sm:w-[300px]"
+              onBlur={() => {
+                if (name === template.name || !name) {
+                  return;
+                }
+                updateTemplateMutation.mutate({
+                  templateId: template.id,
+                  name,
+                });
+              }}
+            />
+          </div>
+          <span className="text-xs text-muted-foreground">
+            {isSaving ? "Saving..." : "Saved"}
+          </span>
+        </div>
+
+        <div className="w-full sm:w-[700px] mx-auto mb-4">
+          <Input
+            type="text"
+            value={subject}
+            placeholder="Subject"
+            onChange={(e) => setSubject(e.target.value)}
+            onBlur={() => {
+              if (subject === template.subject) {
+                return;
+              }
+              updateTemplateMutation.mutate({
+                templateId: template.id,
+                subject,
+              });
+            }}
+            className="py-1 text-sm block w-full outline-none border-b border-transparent focus:border-border bg-transparent"
+          />
+        </div>
+
+        <p className="w-full sm:w-[700px] mx-auto mb-2 text-sm text-muted-foreground">
+          This template was created as HTML, so the visual editor can&apos;t
+          open it. Edit the HTML below. The preview shows the result.
+        </p>
+
+        <Textarea
+          value={html}
+          spellCheck={false}
+          onChange={(e) => {
+            setHtml(e.target.value);
+            setIsSaving(true);
+            saveHtml(e.target.value);
+          }}
+          className="w-full sm:w-[700px] mx-auto block font-mono text-xs min-h-[400px]"
+        />
+
+        <div className="w-full sm:w-[700px] mx-auto mt-4">
+          <iframe
+            title="Template preview"
+            sandbox=""
+            srcDoc={html}
+            className="w-full h-[600px] rounded-lg border bg-white"
+          />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function TemplateEditor({
