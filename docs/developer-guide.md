@@ -288,6 +288,29 @@ Inbound mail is stored when it arrives at an address on a verified domain. Mail 
 
 Each message stores the sender, recipients, subject, text and HTML bodies, the SES message ID, and calendar RSVP fields when present. Messages that fail the SES spam or virus check are dropped.
 
+### Replies to sent email
+
+useSend does not link a received message to the email it answers. The inbound record does not store the `In-Reply-To` or `References` headers, and nothing matches them to a sent email or a contact. So `email.received` cannot tell you which customer or sent email a reply belongs to.
+
+To attribute replies per customer today, send each email with a reply address that encodes the customer, then route on `to` in the webhook. Any local part works on a domain that receives mail, so no code change is needed:
+
+```bash
+curl -X POST https://sendg.up.railway.app/api/v1/emails \
+  -H "Authorization: Bearer us_xxx" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "from": "noreply@app.hireg.ai",
+    "replyTo": "reply-cust_123@app.hireg.ai",
+    "to": ["customer@example.com"],
+    "subject": "Your invoice",
+    "text": "Reply to this email with questions."
+  }'
+```
+
+When the customer replies, the `email.received` payload has `"to": ["reply-cust_123@app.hireg.ai"]`. Map that address to the customer in your system. Keep the local part to letters, digits, `-`, and `_`.
+
+Threading by `In-Reply-To` or `References`, and linking replies to the sent `emailId`, are not supported yet.
+
 ### Reading received mail
 
 - **Dashboard:** open **Inbound** in the sidebar. Click a row to read the message. HTML renders in a sandboxed frame.
