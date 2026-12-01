@@ -142,7 +142,7 @@ export function AppSidebar() {
             <span className="text-lg font-semibold text-foreground font-mono">
               useSend
             </span>
-            <Badge variant="outline">Beta</Badge>
+            <Badge variant="outline">HireG</Badge>
           </div>
         </SidebarGroupLabel>
       </SidebarHeader>
