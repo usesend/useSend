@@ -9,6 +9,9 @@ vi.mock("@aws-sdk/client-s3", () => ({
   GetObjectCommand: class {
     constructor(public input: unknown) {}
   },
+  PutObjectCommand: class {
+    constructor(public input: unknown) {}
+  },
 }));
 
 vi.mock("~/env", () => ({
@@ -158,6 +161,7 @@ describe("storeInboundNotification", () => {
         rsvpAttendee: "guest@example.com",
         eventUid: "standup-123@example.com",
       }),
+      include: expect.anything(),
     });
     expect(WebhookService.emit).toHaveBeenCalledWith(
       7,
@@ -204,6 +208,7 @@ describe("storeInboundNotification", () => {
 
     expect(db.inboundEmail.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ rsvpStatus: null, calendarMethod: null }),
+      include: expect.anything(),
     });
     expect(WebhookService.emit).toHaveBeenCalledWith(
       7,
@@ -216,6 +221,89 @@ describe("storeInboundNotification", () => {
       "email.rsvp",
       expect.anything(),
       expect.anything(),
+    );
+  });
+
+  it("stores file attachments in S3 and skips inline images", async () => {
+    s3Send.mockClear();
+    vi.mocked(db.domain.findMany).mockResolvedValueOnce([
+      { id: 3, teamId: 7 },
+    ] as never);
+    vi.mocked(db.inboundEmail.create).mockResolvedValueOnce({
+      id: 44,
+      attachments: [
+        { id: 9, filename: "Resume.pdf", contentType: "application/pdf", size: 9 },
+      ],
+    } as never);
+    mockS3Object(
+      [
+        "From: Candidate <cand@example.com>",
+        "To: apply-acme@app.hireg.ai",
+        "Subject: Application for Engineer",
+        "Message-ID: <app-1@example.com>",
+        'Content-Type: multipart/mixed; boundary="MIX"',
+        "",
+        "--MIX",
+        'Content-Type: multipart/related; boundary="REL"',
+        "",
+        "--REL",
+        "Content-Type: text/html; charset=utf-8",
+        "",
+        '<p>Hi <img src="cid:logo"></p>',
+        "--REL",
+        'Content-Type: image/png; name="logo.png"',
+        "Content-ID: <logo>",
+        "Content-Transfer-Encoding: base64",
+        'Content-Disposition: inline; filename="logo.png"',
+        "",
+        "iVBORw0KGgo=",
+        "--REL--",
+        "--MIX",
+        'Content-Type: application/pdf; name="Resume.pdf"',
+        "Content-Transfer-Encoding: base64",
+        'Content-Disposition: attachment; filename="Resume.pdf"',
+        "",
+        "JVBERi0xLjQK",
+        "--MIX--",
+        "",
+      ].join("\r\n"),
+    );
+
+    await storeInboundNotification(notification());
+
+    const uploads = s3Send.mock.calls
+      .map((call) => call[0] as { input: { Key?: string; Bucket?: string } })
+      .filter((command) => command.input.Key?.startsWith("inbound-attachments/"));
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]?.input).toMatchObject({
+      Bucket: "usesend-inbound-test",
+      Key: "inbound-attachments/msg-1/0-Resume.pdf",
+    });
+
+    expect(db.inboundEmail.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        attachments: {
+          create: [
+            expect.objectContaining({
+              filename: "Resume.pdf",
+              contentType: "application/pdf",
+              s3Key: "inbound-attachments/msg-1/0-Resume.pdf",
+            }),
+          ],
+        },
+      }),
+      include: expect.anything(),
+    });
+    expect(WebhookService.emit).toHaveBeenCalledWith(
+      7,
+      "email.received",
+      expect.objectContaining({
+        id: 44,
+        attachments: [
+          { id: 9, filename: "Resume.pdf", contentType: "application/pdf", size: 9 },
+        ],
+      }),
+      { domainId: 3 },
     );
   });
 });

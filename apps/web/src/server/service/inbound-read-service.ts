@@ -1,5 +1,6 @@
 import { db } from "~/server/db";
 import { UnsendApiError } from "~/server/public-api/api-error";
+import { readInboundAttachment } from "~/server/service/inbound-email-service";
 
 export const INBOUND_PAGE_SIZE_MAX = 100;
 
@@ -15,11 +16,19 @@ const listSelect = {
   domain: { select: { id: true, name: true } },
 } as const;
 
+const attachmentSelect = {
+  id: true,
+  filename: true,
+  contentType: true,
+  size: true,
+} as const;
+
 const detailSelect = {
   ...listSelect,
   text: true,
   html: true,
   eventUid: true,
+  attachments: { select: attachmentSelect, orderBy: { id: "asc" } },
 } as const;
 
 type InboundRow = {
@@ -35,6 +44,7 @@ type InboundRow = {
   text?: string | null;
   html?: string | null;
   eventUid?: string | null;
+  attachments?: { id: number; filename: string; contentType: string; size: number }[];
 };
 
 function toApi(row: InboundRow) {
@@ -138,5 +148,42 @@ export async function getInboundEmail(
     text: row.text ?? null,
     html: row.html ?? null,
     eventUid: row.eventUid ?? null,
+    attachments: row.attachments ?? [],
+  };
+}
+
+/**
+ * The bytes of one attachment of a received message. Scoped the same way as
+ * getInboundEmail, so a domain-restricted key cannot read other domains' files.
+ */
+export async function getInboundAttachment(
+  teamId: number,
+  emailId: number,
+  attachmentId: number,
+  restrictedDomainId?: number | null,
+) {
+  const row = await db.inboundAttachment.findFirst({
+    where: {
+      id: attachmentId,
+      inboundEmailId: emailId,
+      inboundEmail: {
+        teamId,
+        ...(restrictedDomainId ? { domainId: restrictedDomainId } : {}),
+      },
+    },
+    select: { filename: true, contentType: true, s3Key: true },
+  });
+
+  if (!row) {
+    throw new UnsendApiError({
+      code: "NOT_FOUND",
+      message: "Inbound attachment not found",
+    });
+  }
+
+  return {
+    filename: row.filename,
+    contentType: row.contentType,
+    body: await readInboundAttachment(row.s3Key),
   };
 }

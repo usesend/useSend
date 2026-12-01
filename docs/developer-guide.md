@@ -332,6 +332,15 @@ curl https://sendg.up.railway.app/api/v1/inbound/42 \
 
 A key restricted to one domain only sees mail for that domain. Other messages return `404`.
 
+Files attached to a message are stored by useSend. The read endpoint lists them in `attachments` (`id`, `filename`, `contentType`, `size`). Inline images in the HTML body are not listed. Download one file as raw bytes:
+
+```bash
+curl -OJ https://sendg.up.railway.app/api/v1/inbound/42/attachments/7 \
+  -H "Authorization: Bearer us_xxx"
+```
+
+Up to 10 files are stored per message, each up to 20 MB. Larger or extra files are skipped, but the message is still stored.
+
 ---
 
 ## 6. Webhooks
@@ -465,10 +474,15 @@ Respond with a `2xx` status once you have handled the event. Other responses are
     "to": ["support@app.hireg.ai"],
     "subject": "Question about pricing",
     "receivedAt": "2026-12-01T14:29:58.000Z",
-    "rsvp": null
+    "rsvp": null,
+    "attachments": [
+      { "id": 7, "filename": "resume.pdf", "contentType": "application/pdf", "size": 183422 }
+    ]
   }
 }
 ```
+
+`attachments` is an empty array when the message has no files. Download a file with `GET /api/v1/inbound/{id}/attachments/{attachmentId}`.
 
 Top-level fields: `id` is the webhook call ID (the same value as `X-UseSend-Call`), `type` is the event name, `createdAt` is when the event was created, `teamId` is the team that owns the webhook, and `attempt` counts delivery attempts starting at 1. `data` is the event-specific payload.
 

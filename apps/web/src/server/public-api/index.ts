@@ -39,6 +39,7 @@ import updateTemplate from "./api/templates/update-template";
 import deleteTemplate from "./api/templates/delete-template";
 import getInboundEmails from "./api/inbound/get-inbound-emails";
 import getInboundEmail from "./api/inbound/get-inbound-email";
+import getInboundAttachment from "./api/inbound/get-inbound-attachment";
 
 
 export const app = getApp();
@@ -98,5 +99,6 @@ deleteTemplate(app);
 /**Inbound (received) email APIs */
 getInboundEmails(app);
 getInboundEmail(app);
+getInboundAttachment(app);
 
 export default app;

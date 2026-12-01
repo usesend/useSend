@@ -289,9 +289,24 @@ model InboundEmail {
   createdAt    DateTime @default(now())
   team         Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
   domain       Domain   @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  attachments  InboundAttachment[]
 
   @@unique([domainId, sesMessageId])
   @@index([teamId, receivedAt])
+}
+
+/// A file attached to a received message. The bytes are stored in S3 at s3Key.
+model InboundAttachment {
+  id             Int          @id @default(autoincrement())
+  inboundEmailId Int
+  filename       String
+  contentType    String
+  size           Int
+  s3Key          String
+  createdAt      DateTime     @default(now())
+  inboundEmail   InboundEmail @relation(fields: [inboundEmailId], references: [id], onDelete: Cascade)
+
+  @@index([inboundEmailId])
 }
 
 enum ApiPermission {

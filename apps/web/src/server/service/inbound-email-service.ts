@@ -1,4 +1,4 @@
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { Prisma } from "@prisma/client";
 import { simpleParser } from "mailparser";
 import { env } from "~/env";
@@ -27,6 +27,17 @@ export interface SesInboundNotification {
       objectKey?: string;
     };
   };
+}
+
+/** Attachments beyond these limits are not stored; the message itself still is. */
+const MAX_ATTACHMENTS = 10;
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
+export interface StoredAttachment {
+  filename: string;
+  contentType: string;
+  size: number;
+  s3Key: string;
 }
 
 export type InboundResult =
@@ -105,6 +116,11 @@ export async function storeInboundNotification(
     parsed.from?.value[0]?.address ?? notification.mail.source ?? "";
   const receivedAt = parsed.date ?? new Date();
   const rsvp = findCalendarRsvp(parsed);
+  const attachments = await storeAttachments(
+    parsed,
+    notification.mail.messageId,
+    action.bucketName,
+  );
 
   let count = 0;
   for (const domain of domains) {
@@ -126,7 +142,9 @@ export async function storeInboundNotification(
           s3Bucket: action.bucketName,
           s3Key: action.objectKey,
           receivedAt,
+          attachments: { create: attachments },
         },
+        include: { attachments: { select: attachmentSelect, orderBy: { id: "asc" } } },
       });
       count++;
 
@@ -139,6 +157,7 @@ export async function storeInboundNotification(
         subject: parsed.subject ?? null,
         receivedAt,
         rsvp,
+        attachments: row.attachments ?? [],
       });
     } catch (e) {
       // Same message delivered twice (SNS retries): the unique key rejects it.
@@ -158,6 +177,78 @@ export async function storeInboundNotification(
   );
 
   return { status: "stored", count };
+}
+
+const attachmentSelect = {
+  id: true,
+  filename: true,
+  contentType: true,
+  size: true,
+} as const;
+
+/**
+ * Uploads the message's file attachments to S3 and returns their metadata.
+ * Inline parts (images referenced from the HTML body) are skipped.
+ */
+async function storeAttachments(
+  parsed: ParsedMail,
+  sesMessageId: string,
+  bucket: string,
+): Promise<StoredAttachment[]> {
+  const candidates = (parsed.attachments ?? []).filter((a) => !a.related);
+  const messageKey = sesMessageId.replace(/[^A-Za-z0-9._-]/g, "_");
+  const stored: StoredAttachment[] = [];
+
+  for (const [index, attachment] of candidates.entries()) {
+    if (stored.length >= MAX_ATTACHMENTS) {
+      logger.warn({ sesMessageId }, "Too many attachments; skipping the rest");
+      break;
+    }
+    if (attachment.size > MAX_ATTACHMENT_BYTES) {
+      logger.warn(
+        { sesMessageId, filename: attachment.filename, size: attachment.size },
+        "Attachment too large; not stored",
+      );
+      continue;
+    }
+
+    const filename = attachment.filename?.trim() || `attachment-${index + 1}`;
+    const contentType = attachment.contentType || "application/octet-stream";
+    const s3Key = `inbound-attachments/${messageKey}/${index}-${safeFileName(filename)}`;
+
+    await getS3Client().send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: s3Key,
+        Body: attachment.content,
+        ContentType: contentType,
+      }),
+    );
+
+    stored.push({ filename, contentType, size: attachment.size, s3Key });
+  }
+
+  return stored;
+}
+
+function safeFileName(filename: string): string {
+  return filename.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120) || "file";
+}
+
+/** Reads the stored bytes of an inbound attachment from S3. */
+export async function readInboundAttachment(
+  s3Key: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (!env.SES_INBOUND_BUCKET) {
+    throw new Error("SES_INBOUND_BUCKET is not set");
+  }
+  const object = await getS3Client().send(
+    new GetObjectCommand({ Bucket: env.SES_INBOUND_BUCKET, Key: s3Key }),
+  );
+  if (!object.Body) {
+    throw new Error(`Empty S3 object ${s3Key}`);
+  }
+  return new Uint8Array(await object.Body.transformToByteArray());
 }
 
 /** Finds an invitation reply in the message's calendar part, if there is one. */
@@ -187,6 +278,7 @@ async function emitReceived(input: {
   subject: string | null;
   receivedAt: Date;
   rsvp: CalendarRsvp | null;
+  attachments: { id: number; filename: string; contentType: string; size: number }[];
 }) {
   const payload = {
     id: input.emailId,
@@ -196,6 +288,7 @@ async function emitReceived(input: {
     subject: input.subject,
     receivedAt: input.receivedAt.toISOString(),
     rsvp: input.rsvp,
+    attachments: input.attachments,
   };
   const options = { domainId: input.domainId };
 
