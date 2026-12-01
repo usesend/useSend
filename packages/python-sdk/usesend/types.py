@@ -560,6 +560,7 @@ EmailWebhookEventType = Literal[
     "email.opened",
     "email.clicked",
     "email.received",
+    "email.rsvp",
 ]
 
 EmailBaseWebhookEventType = Literal[
@@ -600,6 +601,7 @@ WebhookEventType = Literal[
     "email.opened",
     "email.clicked",
     "email.received",
+    "email.rsvp",
     # Test event
     "webhook.test",
 ]

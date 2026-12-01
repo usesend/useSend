@@ -188,25 +188,39 @@ async function emitReceived(input: {
   receivedAt: Date;
   rsvp: CalendarRsvp | null;
 }) {
+  const payload = {
+    id: input.emailId,
+    domainId: input.domainId,
+    from: input.from,
+    to: input.to,
+    subject: input.subject,
+    receivedAt: input.receivedAt.toISOString(),
+    rsvp: input.rsvp,
+  };
+  const options = { domainId: input.domainId };
+
   try {
-    await WebhookService.emit(
-      input.teamId,
-      "email.received",
-      {
-        id: input.emailId,
-        domainId: input.domainId,
-        from: input.from,
-        to: input.to,
-        subject: input.subject,
-        receivedAt: input.receivedAt.toISOString(),
-        rsvp: input.rsvp,
-      },
-      { domainId: input.domainId },
-    );
+    await WebhookService.emit(input.teamId, "email.received", payload, options);
   } catch (e) {
     logger.error(
       { err: e, emailId: input.emailId },
       "Failed to emit email.received webhook",
+    );
+  }
+
+  if (!input.rsvp) return;
+
+  try {
+    await WebhookService.emit(
+      input.teamId,
+      "email.rsvp",
+      { ...payload, rsvp: input.rsvp },
+      options,
+    );
+  } catch (e) {
+    logger.error(
+      { err: e, emailId: input.emailId },
+      "Failed to emit email.rsvp webhook",
     );
   }
 }

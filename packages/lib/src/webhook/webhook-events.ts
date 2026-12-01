@@ -27,6 +27,7 @@ export const EmailEvents = [
   "email.failed",
   "email.cancelled",
   "email.received",
+  "email.rsvp",
   "email.suppressed",
   "email.opened",
   "email.clicked",
@@ -172,6 +173,11 @@ export type EmailReceivedPayload = {
   rsvp: CalendarRsvp | null;
 };
 
+/** Sent in addition to email.received when the message is a calendar reply. */
+export type EmailRsvpPayload = Omit<EmailReceivedPayload, "rsvp"> & {
+  rsvp: CalendarRsvp;
+};
+
 export type WebhookTestPayload = {
   test: boolean;
   webhookId: string;
@@ -193,6 +199,7 @@ export type EmailEventPayloadMap = {
   "email.opened": EmailOpenedPayload;
   "email.clicked": EmailClickedPayload;
   "email.received": EmailReceivedPayload;
+  "email.rsvp": EmailRsvpPayload;
 };
 
 export type DomainEventPayloadMap = {

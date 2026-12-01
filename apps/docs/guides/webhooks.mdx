@@ -51,6 +51,7 @@ Webhooks allow you to receive HTTP POST requests to your server when events occu
 | `email.opened`            | Recipient opened the email                           |
 | `email.clicked`           | Recipient clicked a link in the email                |
 | `email.received`          | Mail received on a verified domain                   |
+| `email.rsvp`              | Calendar reply (accept, maybe, decline) received     |
 
 ### Contact events
 
@@ -466,6 +467,28 @@ Sent when mail arrives at an address on a verified domain. The body is not inclu
     eventUid: string | null;
     attendee: string | null;
   } | null;
+}
+```
+
+#### email.rsvp
+
+Sent in addition to `email.received` when an incoming message is a calendar reply to an invitation (accepted, tentative, or declined). Use it to track meeting responses without parsing the mail.
+
+```typescript
+{
+  // Same fields as email.received, with rsvp always set
+  id: number;
+  domainId: number;
+  from: string;
+  to: string[];
+  subject: string | null;
+  receivedAt: string;
+  rsvp: {
+    method: "REPLY";
+    status: "accepted" | "tentative" | "declined";
+    eventUid: string | null;   // Calendar event UID from the invitation
+    attendee: string | null;   // Address of the person who replied
+  };
 }
 ```
 

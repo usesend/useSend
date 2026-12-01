@@ -169,6 +169,18 @@ describe("storeInboundNotification", () => {
       }),
       { domainId: 3 },
     );
+    expect(WebhookService.emit).toHaveBeenCalledWith(
+      7,
+      "email.rsvp",
+      expect.objectContaining({
+        id: 42,
+        rsvp: expect.objectContaining({
+          status: "accepted",
+          attendee: "guest@example.com",
+        }),
+      }),
+      { domainId: 3 },
+    );
   });
 
   it("stores a plain message with no RSVP fields", async () => {
@@ -198,6 +210,12 @@ describe("storeInboundNotification", () => {
       "email.received",
       expect.objectContaining({ rsvp: null }),
       { domainId: 3 },
+    );
+    expect(WebhookService.emit).not.toHaveBeenCalledWith(
+      7,
+      "email.rsvp",
+      expect.anything(),
+      expect.anything(),
     );
   });
 });
