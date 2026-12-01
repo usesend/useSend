@@ -98,6 +98,14 @@ const templates = [
     subject: "Team 2 secret subject",
     content: JSON.stringify({ body: "team 2 secret body" }),
   },
+  {
+    // Created as HTML, with no editor content.
+    id: "tpl_html_only",
+    teamId: 1,
+    subject: "Welcome {{name}}",
+    content: null,
+    html: "<p>Hi {{name}}, your code is {{code}}</p>",
+  },
 ];
 
 describe("replaceVariables", () => {
@@ -187,6 +195,23 @@ describe("email-service templates", () => {
           subject: "Hello Ada",
           html: "<p>welcome Ada</p>",
           teamId: 1,
+        }),
+      });
+    });
+
+    it("sends the stored HTML for a template without editor content", async () => {
+      await sendEmail({
+        to: "user@example.com",
+        from: "hello@example.com",
+        templateId: "tpl_html_only",
+        variables: { name: "Ada", code: "1234" },
+        teamId: 1,
+      });
+
+      expect(mockDb.email.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          subject: "Welcome Ada",
+          html: "<p>Hi Ada, your code is 1234</p>",
         }),
       });
     });

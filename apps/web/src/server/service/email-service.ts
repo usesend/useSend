@@ -48,7 +48,13 @@ export const replaceVariables = (
   }, text);
 };
 
-type LoadedTemplate = { subject: string; renderer: EmailRenderer };
+type LoadedTemplate = {
+  subject: string;
+  /** Set for templates built in the editor. */
+  renderer: EmailRenderer | null;
+  /** Stored HTML, used when the template has no editor content. */
+  html: string;
+};
 
 async function loadTeamTemplate(
   templateId: string,
@@ -65,9 +71,20 @@ async function loadTeamTemplate(
     });
   }
 
+  // Templates created as HTML (for example through the API) have no editor
+  // content. Rendering an empty editor document would send a blank email.
+  if (!template.content) {
+    return {
+      subject: template.subject || "",
+      renderer: null,
+      html: template.html ?? "",
+    };
+  }
+
   return {
     subject: template.subject || "",
-    renderer: new EmailRenderer(JSON.parse(template.content || "{}")),
+    renderer: new EmailRenderer(JSON.parse(template.content)),
+    html: "",
   };
 }
 
@@ -75,6 +92,13 @@ async function renderTemplate(
   template: LoadedTemplate,
   variables: Record<string, string> = {}
 ) {
+  if (!template.renderer) {
+    return {
+      subject: replaceVariables(template.subject, variables),
+      html: replaceVariables(template.html, variables),
+    };
+  }
+
   // {{}} for link replacements
   const modifiedVariables = {
     ...variables,
