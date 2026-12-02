@@ -129,7 +129,10 @@ export async function createDodomainSession(domain: Domain, returnUrl: string) {
 
   if (!isDodomainUrl(connectUrl)) {
     logger.error("doDomain returned an unexpected connect URL");
-    throw new DodomainError("doDomain returned an unexpected response", "FAILED");
+    throw new DodomainError(
+      "doDomain returned an unexpected response",
+      "FAILED",
+    );
   }
 
   return { connectUrl };

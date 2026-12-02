@@ -119,9 +119,9 @@ describe("domainRouter doDomain", () => {
     mockService.isDodomainConfigured.mockReturnValue(false);
     const caller = createCaller(getContext());
 
-    await expect(
-      caller.createDodomainSession({ id: 5 }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.createDodomainSession({ id: 5 })).rejects.toMatchObject(
+      { code: "BAD_REQUEST" },
+    );
     expect(mockService.createDodomainSession).not.toHaveBeenCalled();
   });
 
@@ -134,9 +134,9 @@ describe("domainRouter doDomain", () => {
     });
     const caller = createCaller(getContext());
 
-    await expect(
-      caller.createDodomainSession({ id: 5 }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller.createDodomainSession({ id: 5 })).rejects.toMatchObject(
+      { code: "BAD_REQUEST" },
+    );
     expect(mockService.createDodomainSession).not.toHaveBeenCalled();
   });
 });
