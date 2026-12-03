@@ -86,6 +86,8 @@ export const env = createEnv({
       .string()
       .default(process.env.NEXT_PUBLIC_IS_CLOUD === "true" ? "false" : "true")
       .transform((str) => str === "true"),
+    /** Secret key for doDomain. Adds a "Set up DNS" button on the domain page when set. */
+    DODOMAIN_SECRET_KEY: z.string().optional(),
     EMAIL_CLEANUP_DAYS: z
         .string()
         .optional()
@@ -157,6 +159,7 @@ export const env = createEnv({
     WEBHOOK_ALLOW_PRIVATE_URLS:
       process.env.WEBHOOK_ALLOW_PRIVATE_URLS,
     EMAIL_CLEANUP_DAYS: process.env.EMAIL_CLEANUP_DAYS,
+    DODOMAIN_SECRET_KEY: process.env.DODOMAIN_SECRET_KEY,
   },
   /**
    * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially
