@@ -58,6 +58,7 @@ describe("domainRouter doDomain", () => {
   beforeEach(() => {
     mockService.isDodomainConfigured.mockReset();
     mockService.createDodomainSession.mockReset();
+    mockEnv.NEXTAUTH_URL = "https://app.example.com/";
     mockDb.domain.findUnique.mockReset();
     mockDb.teamUser.findFirst.mockReset();
 
@@ -102,6 +103,18 @@ describe("domainRouter doDomain", () => {
     expect(mockService.createDodomainSession).toHaveBeenCalledWith(
       expect.objectContaining({ id: 5 }),
       "https://app.example.com/domains/5?dodomain=returned",
+    );
+  });
+
+  it("adds https when the app URL is a bare host", async () => {
+    mockEnv.NEXTAUTH_URL = "usesend-preview.vercel.app";
+    const caller = createCaller(getContext());
+
+    await caller.createDodomainSession({ id: 5 });
+
+    expect(mockService.createDodomainSession).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 5 }),
+      "https://usesend-preview.vercel.app/domains/5?dodomain=returned",
     );
   });
 

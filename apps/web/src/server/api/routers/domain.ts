@@ -63,7 +63,11 @@ export const domainRouter = createTRPCRouter({
       });
     }
 
-    const baseUrl = env.NEXTAUTH_URL.replace(/\/+$/, "");
+    // On Vercel NEXTAUTH_URL is the bare VERCEL_URL host, without a scheme.
+    const origin = /^https?:\/\//i.test(env.NEXTAUTH_URL)
+      ? env.NEXTAUTH_URL
+      : `https://${env.NEXTAUTH_URL}`;
+    const baseUrl = origin.replace(/\/+$/, "");
 
     try {
       return await createDodomainSession(
