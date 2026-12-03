@@ -20,7 +20,7 @@ import {
   TableRow,
 } from "@usesend/ui/src/table";
 import { TextWithCopyButton } from "@usesend/ui/src/text-with-copy";
-import React, { use, useEffect } from "react";
+import React, { use, useEffect, useRef } from "react";
 import { Switch } from "@usesend/ui/src/switch";
 import DeleteDomain from "./delete-domain";
 import SendTestMail from "./send-test-mail";
@@ -79,12 +79,16 @@ export default function DomainItemPage({
     );
   };
 
-  // The hosted DNS setup sends the user back here. Run the usual
-  // verification once, then drop the marker from the URL.
+  // The hosted DNS setup sends the user back here. Remember it and drop the
+  // marker from the URL, then run the usual verification once the domain has
+  // loaded so the refetch afterwards does not reuse the initial request.
+  const returnedFromDodomain = useRef(false);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("dodomain") !== "returned") return;
 
+    returnedFromDodomain.current = true;
     params.delete("dodomain");
     const query = params.toString();
     window.history.replaceState(
@@ -92,8 +96,14 @@ export default function DomainItemPage({
       "",
       `${window.location.pathname}${query ? `?${query}` : ""}`,
     );
-    handleVerify();
   }, []);
+
+  useEffect(() => {
+    if (!returnedFromDodomain.current || !domainQuery.isSuccess) return;
+
+    returnedFromDodomain.current = false;
+    handleVerify();
+  }, [domainQuery.isSuccess]);
 
   return (
     <div>
