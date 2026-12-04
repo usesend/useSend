@@ -105,6 +105,12 @@ Railway provides the quickest way to spin up useSend. Read the [Railway self-hos
 
 [![Deploy on Railway](https://railway.app/button.svg)](https://railway.com/deploy/usesend?utm_medium=integration&utm_source=docs&utm_campaign=usesend)
 
+## Self Hosting with Appdonia
+
+Appdonia deploys useSend on your own server:
+
+[![Deploy on Appdonia](https://appdonia.com/images/badges/deploy-on-appdonia.svg)](https://appdonia.com/self-host/usesend)
+
 ## Star History
 
 <a href="https://star-history.com/#usesend/usesend&Date">
