@@ -29,6 +29,10 @@ describe("createLoggerOptions PII redaction", () => {
         campaignId: "cmp_123",
         email: "alice@example.com",
         contactEmail: "bob@example.com",
+        to: ["to-user@example.com"],
+        cc: ["direct-cc@example.com"],
+        bcc: ["direct-bcc@example.com"],
+        recipients: ["bounced@example.com"],
         originalCc: ["cc@example.com"],
         filteredCc: [],
         originalBcc: ["ceo@example.com"],
@@ -51,6 +55,10 @@ describe("createLoggerOptions PII redaction", () => {
     expect(entry.campaignId).toBe("cmp_123");
     expect(entry.email).toBe("[REDACTED]");
     expect(entry.contactEmail).toBe("[REDACTED]");
+    expect(entry.to).toBe("[REDACTED]");
+    expect(entry.cc).toBe("[REDACTED]");
+    expect(entry.bcc).toBe("[REDACTED]");
+    expect(entry.recipients).toBe("[REDACTED]");
     expect(entry.originalCc).toBe("[REDACTED]");
     expect(entry.filteredCc).toBe("[REDACTED]");
     expect(entry.originalBcc).toBe("[REDACTED]");
@@ -62,6 +70,10 @@ describe("createLoggerOptions PII redaction", () => {
     const serialized = JSON.stringify(entry);
     expect(serialized).not.toContain("alice@example.com");
     expect(serialized).not.toContain("bob@example.com");
+    expect(serialized).not.toContain("to-user@example.com");
+    expect(serialized).not.toContain("direct-cc@example.com");
+    expect(serialized).not.toContain("direct-bcc@example.com");
+    expect(serialized).not.toContain("bounced@example.com");
     expect(serialized).not.toContain("ceo@example.com");
     expect(serialized).not.toContain("suppressed@example.com");
     expect(serialized).not.toContain("us_secret_key");
@@ -77,7 +89,11 @@ describe("createLoggerOptions PII redaction", () => {
 
     child.warn(
       {
-        payload: { email: "nested@example.com" },
+        payload: {
+          email: "nested@example.com",
+          to: ["nested-to@example.com"],
+          recipients: ["nested-rcpt@example.com"],
+        },
         req: { headers: { authorization: "Bearer req_secret" } },
         region: "us-east-1",
       },
@@ -89,7 +105,10 @@ describe("createLoggerOptions PII redaction", () => {
     expect(entry.teamId).toBe(7);
     expect(entry.region).toBe("us-east-1");
     expect(entry.contactEmail).toBe("[REDACTED]");
-    expect((entry.payload as Record<string, unknown>).email).toBe("[REDACTED]");
+    const payload = entry.payload as Record<string, unknown>;
+    expect(payload.email).toBe("[REDACTED]");
+    expect(payload.to).toBe("[REDACTED]");
+    expect(payload.recipients).toBe("[REDACTED]");
     expect(
       (
         (entry.req as Record<string, unknown>).headers as Record<
@@ -102,6 +121,8 @@ describe("createLoggerOptions PII redaction", () => {
     const serialized = JSON.stringify(entry);
     expect(serialized).not.toContain("nested-child@example.com");
     expect(serialized).not.toContain("nested@example.com");
+    expect(serialized).not.toContain("nested-to@example.com");
+    expect(serialized).not.toContain("nested-rcpt@example.com");
     expect(serialized).not.toContain("req_secret");
   });
 });

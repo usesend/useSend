@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sendEmailToUseSend, summarizeEmailForLog } from "./relay";
+import {
+  extractAllowlistedErrorCode,
+  sendEmailToUseSend,
+  summarizeEmailForLog,
+} from "./relay";
 
 describe("summarizeEmailForLog", () => {
   it("counts recipients and attachments without exposing addresses or content", () => {
@@ -26,6 +30,35 @@ describe("summarizeEmailForLog", () => {
     expect(JSON.stringify(summary)).not.toContain("@example.com");
     expect(JSON.stringify(summary)).not.toContain("987654");
     expect(JSON.stringify(summary)).not.toContain("JVBERi0xLjQK");
+  });
+});
+
+describe("extractAllowlistedErrorCode", () => {
+  it("returns allowlisted API error codes and falls back to HTTP status for unknown values", () => {
+    expect(
+      extractAllowlistedErrorCode(
+        JSON.stringify({
+          error: {
+            code: "BAD_REQUEST",
+            message: "Domain alice-smith.example is not verified",
+          },
+        }),
+        400,
+      ),
+    ).toBe("BAD_REQUEST");
+
+    expect(
+      extractAllowlistedErrorCode(
+        JSON.stringify({
+          error: { code: "alice-smith.example", message: "custom" },
+        }),
+        400,
+      ),
+    ).toBe("BAD_REQUEST");
+
+    expect(extractAllowlistedErrorCode("plain text error", 429)).toBe(
+      "RATE_LIMITED",
+    );
   });
 });
 
@@ -60,11 +93,13 @@ describe("sendEmailToUseSend", () => {
         "https://app.usesend.com",
         mockFetch,
       ),
-    ).rejects.toThrow("Failed to send email: rate limit exceeded");
+    ).rejects.toThrow(
+      "Failed to send email: useSend API rejected email (status 429, code RATE_LIMITED)",
+    );
 
     expect(errorSpy).toHaveBeenCalledWith("useSend API error response:", {
       status: 429,
-      error: "rate limit exceeded",
+      errorCode: "RATE_LIMITED",
       recipientCount: 3,
       toCount: 1,
       ccCount: 1,
@@ -84,6 +119,64 @@ describe("sendEmailToUseSend", () => {
     expect(allOutput).not.toContain("super-secret-token-xyz");
     expect(allOutput).not.toContain("BASE64_SECRET_PAYLOAD");
     expect(allOutput).not.toContain("us_test_api_key");
+  });
+
+  it("does not leak message-derived values from API error responses into logs or thrown errors", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const mockFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "BAD_REQUEST",
+            message: "Domain alice-smith.example is not verified",
+          },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      ),
+    ) as unknown as typeof fetch;
+
+    let caughtError: unknown;
+    try {
+      await sendEmailToUseSend(
+        {
+          from: "alice@alice-smith.example",
+          to: "bob@example.com",
+          subject: "Hello",
+          text: "Body",
+        },
+        "us_test_api_key",
+        "https://app.usesend.com",
+        mockFetch,
+      );
+    } catch (error) {
+      caughtError = error;
+    }
+
+    expect(caughtError).toBeInstanceOf(Error);
+    const errorMessage = (caughtError as Error).message;
+    expect(errorMessage).toBe(
+      "Failed to send email: useSend API rejected email (status 400, code BAD_REQUEST)",
+    );
+    expect(errorMessage).not.toContain("alice-smith.example");
+
+    expect(errorSpy).toHaveBeenCalledWith("useSend API error response:", {
+      status: 400,
+      errorCode: "BAD_REQUEST",
+      recipientCount: 1,
+      toCount: 1,
+      ccCount: 0,
+      bccCount: 0,
+      attachmentCount: 0,
+    });
+
+    const allOutput = JSON.stringify([
+      ...errorSpy.mock.calls,
+      ...logSpy.mock.calls,
+    ]);
+    expect(allOutput).not.toContain("alice-smith.example");
+    expect(allOutput).not.toContain("bob@example.com");
   });
 
   it("relays the full payload to the API on success without logging recipient addresses", async () => {

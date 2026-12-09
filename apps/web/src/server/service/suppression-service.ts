@@ -267,7 +267,7 @@ export class SuppressionService {
           limit,
           hasSearch: Boolean(search),
           reason,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to get suppression list"
       );

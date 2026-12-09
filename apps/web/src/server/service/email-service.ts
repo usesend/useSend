@@ -179,7 +179,7 @@ export async function sendEmail(
   if (filteredToEmails.length === 0) {
     logger.info(
       {
-        to,
+        toCount: toEmails.length,
         teamId,
       },
       "All TO recipients are suppressed. No emails to send."

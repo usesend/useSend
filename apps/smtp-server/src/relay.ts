@@ -22,6 +22,64 @@ export interface RelayLogMetadata {
   attachmentCount: number;
 }
 
+const ALLOWLISTED_API_ERROR_CODES = new Set([
+  "BAD_REQUEST",
+  "FORBIDDEN",
+  "INTERNAL_SERVER_ERROR",
+  "NOT_FOUND",
+  "NOT_UNIQUE",
+  "RATE_LIMITED",
+  "UNAUTHORIZED",
+  "METHOD_NOT_ALLOWED",
+]);
+
+function statusToErrorCode(status: number): string {
+  switch (status) {
+    case 400:
+      return "BAD_REQUEST";
+    case 401:
+      return "UNAUTHORIZED";
+    case 403:
+      return "FORBIDDEN";
+    case 404:
+      return "NOT_FOUND";
+    case 405:
+      return "METHOD_NOT_ALLOWED";
+    case 409:
+      return "NOT_UNIQUE";
+    case 429:
+      return "RATE_LIMITED";
+    default:
+      return status >= 500 ? "INTERNAL_SERVER_ERROR" : "API_ERROR";
+  }
+}
+
+export function extractAllowlistedErrorCode(
+  responseBody: string,
+  status: number,
+): string {
+  try {
+    const parsed: unknown = JSON.parse(responseBody);
+    const code =
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "error" in parsed &&
+      typeof (parsed as { error?: unknown }).error === "object" &&
+      (parsed as { error?: unknown }).error !== null &&
+      "code" in ((parsed as { error: Record<string, unknown> }).error)
+        ? (parsed as { error: { code?: unknown } }).error.code
+        : undefined;
+
+    if (typeof code === "string" && ALLOWLISTED_API_ERROR_CODES.has(code)) {
+      return code;
+    }
+  } catch {
+    // Non-JSON error body; fall back to HTTP status mapping.
+  }
+
+  return statusToErrorCode(status);
+}
+
 function countAddresses(field?: string | string[]): number {
   if (!field) return 0;
   const values = Array.isArray(field) ? field : [field];
@@ -68,14 +126,15 @@ export async function sendEmailToUseSend(
     });
 
     if (!response.ok) {
-      const errorData = await response.text();
+      const errorBody = await response.text();
+      const errorCode = extractAllowlistedErrorCode(errorBody, response.status);
       console.error("useSend API error response:", {
         status: response.status,
-        error: errorData || "Unknown error from server",
+        errorCode,
         ...summarizeEmailForLog(emailData),
       });
       throw new Error(
-        `Failed to send email: ${errorData || "Unknown error from server"}`,
+        `useSend API rejected email (status ${response.status}, code ${errorCode})`,
       );
     }
 
