@@ -1,7 +1,7 @@
 import { Writable } from "node:stream";
 import pino from "pino";
 import { describe, expect, it } from "vitest";
-import { createLoggerOptions } from "./log";
+import { createLoggerOptions } from "~/server/logger/log";
 
 function createTestLogger() {
   const lines: Record<string, unknown>[] = [];
