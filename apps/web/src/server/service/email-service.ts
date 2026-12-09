@@ -220,8 +220,9 @@ export async function sendEmail(
   if (ccEmails.length > filteredCcEmails.length) {
     logger.info(
       {
-        originalCc: ccEmails,
-        filteredCc: filteredCcEmails,
+        originalCcCount: ccEmails.length,
+        filteredCcCount: filteredCcEmails.length,
+        suppressedCcCount: ccEmails.length - filteredCcEmails.length,
         teamId,
       },
       "Some CC recipients were suppressed and filtered out."
@@ -231,8 +232,9 @@ export async function sendEmail(
   if (bccEmails.length > filteredBccEmails.length) {
     logger.info(
       {
-        originalBcc: bccEmails,
-        filteredBcc: filteredBccEmails,
+        originalBccCount: bccEmails.length,
+        filteredBccCount: filteredBccEmails.length,
+        suppressedBccCount: bccEmails.length - filteredBccEmails.length,
         teamId,
       },
       "Some BCC recipients were suppressed and filtered out."
@@ -527,10 +529,6 @@ export async function sendBulkEmails(
       {
         suppressedCount: suppressedEmailsInfo.length,
         totalCount: emailContents.length,
-        suppressedEmails: suppressedEmailsInfo.map((info) => ({
-          to: info.content.to,
-          suppressedAddresses: info.suppressedEmails,
-        })),
       },
       "Filtered suppressed emails from bulk send"
     );

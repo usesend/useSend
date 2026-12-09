@@ -58,7 +58,6 @@ export class SuppressionService {
 
       logger.info(
         {
-          email,
           teamId,
           reason,
           source,
@@ -71,7 +70,6 @@ export class SuppressionService {
     } catch (error) {
       logger.error(
         {
-          email,
           teamId,
           reason,
           source,
@@ -108,7 +106,6 @@ export class SuppressionService {
     } catch (error) {
       logger.error(
         {
-          email,
           teamId,
           error: error instanceof Error ? error.message : "Unknown error",
         },
@@ -151,7 +148,6 @@ export class SuppressionService {
         if (failures.length > 0) {
           logger.warn(
             {
-              email: normalizedEmail,
               teamId,
               failedRegions: failures.length,
               totalRegions: uniqueRegions.length,
@@ -164,7 +160,6 @@ export class SuppressionService {
       // AWS SES cleanup failure should not block local DB deletion
       logger.error(
         {
-          email: normalizedEmail,
           teamId,
           error: error instanceof Error ? error.message : "Unknown error",
         },
@@ -185,7 +180,6 @@ export class SuppressionService {
 
       logger.info(
         {
-          email: normalizedEmail,
           teamId,
           suppressionId: deleted.id,
         },
@@ -199,7 +193,6 @@ export class SuppressionService {
       ) {
         logger.debug(
           {
-            email: normalizedEmail,
             teamId,
           },
           "Attempted to remove non-existent suppression - already not suppressed"
@@ -209,7 +202,6 @@ export class SuppressionService {
 
       logger.error(
         {
-          email: normalizedEmail,
           teamId,
           error: error instanceof Error ? error.message : "Unknown error",
         },
@@ -273,7 +265,7 @@ export class SuppressionService {
           teamId,
           page,
           limit,
-          search,
+          hasSearch: Boolean(search),
           reason,
           error: error instanceof Error ? error.message : "Unknown error",
         },
