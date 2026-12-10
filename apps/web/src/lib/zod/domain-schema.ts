@@ -4,7 +4,7 @@ import { z } from "zod";
 export const DomainStatusSchema = z.nativeEnum(DomainStatus);
 
 export const DomainDnsRecordSchema = z.object({
-  type: z.enum(["MX", "TXT"]).openapi({
+  type: z.enum(["MX", "TXT", "CNAME"]).openapi({
     description: "DNS record type",
     example: "TXT",
   }),
@@ -50,6 +50,10 @@ export const DomainSchema = z.object({
   isVerifying: z.boolean().default(false),
   errorMessage: z.string().optional().nullish(),
   subdomain: z.string().optional().nullish(),
+  isImported: z.boolean().default(false).openapi({
+    description:
+      "Whether the domain was imported from an existing SES identity. Deleting an imported domain keeps the SES identity.",
+  }),
   verificationError: z.string().optional().nullish(),
   lastCheckedTime: z.string().optional().nullish(),
   dnsRecords: z.array(DomainDnsRecordSchema),

@@ -97,6 +97,11 @@ export default function DomainItemPage({
                   status={domainQuery.data?.status || DomainStatus.NOT_STARTED}
                 />
               </div>
+              {domainQuery.data?.isImported ? (
+                <span className="text-sm text-muted-foreground">
+                  Imported from SES
+                </span>
+              ) : null}
             </div>
             <div className="flex gap-4">
               <div>
@@ -148,10 +153,16 @@ export default function DomainItemPage({
                         </div>
                       </TableCell>
                       <TableCell className="">
-                        <TextWithCopyButton
-                          value={record.value}
-                          className={valueClassName}
-                        />
+                        {record.value ? (
+                          <TextWithCopyButton
+                            value={record.value}
+                            className={valueClassName}
+                          />
+                        ) : (
+                          <span className="text-sm text-muted-foreground">
+                            Existing key, managed outside useSend
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell className="">{record.ttl}</TableCell>
                       <TableCell className="">{record.priority ?? ""}</TableCell>

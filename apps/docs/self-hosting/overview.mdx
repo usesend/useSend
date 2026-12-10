@@ -193,6 +193,18 @@ Once you log in to useSend, it will prompt you add SES configuration.
 
 ![github app](/images/ses-settings/sandbox.png)
 
+### Using domains that already exist in SES
+
+If your AWS account already has verified domain identities, for example because another tool sends through SES, you can import them instead of adding them again. SES does not allow creating an identity that already exists, so adding such a domain the normal way fails.
+
+As the instance admin, open **Domains** and click **Import from SES**. useSend lists the domain identities in the region that no team uses yet. Select the ones you want and click **Import**. They are added to your current team.
+
+- Imported domains keep their existing DKIM setup (Easy DKIM CNAME records or their own key) and their MAIL FROM domain. If the identity is already verified, no DNS changes are needed.
+- If the identity has no custom MAIL FROM domain, SES uses its own and useSend shows no MX or SPF records for it.
+- Deleting an imported domain in useSend keeps the identity in SES, so other tools using it keep working.
+
+Only the instance admin (see `ADMIN_EMAIL`) can import identities, and only on self-hosted instances.
+
 ## Step 5: SMTP Proxy Server (Optional)
 
 The SMTP proxy server is an optional component that allows applications to send emails through useSend using standard SMTP protocol instead of the REST API. This is useful for legacy applications, email clients, or any software that needs to send emails via SMTP.

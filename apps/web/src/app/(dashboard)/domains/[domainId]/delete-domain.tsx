@@ -44,6 +44,16 @@ export const DeleteDomain: React.FC<{ domain: Domain }> = ({ domain }) => {
       schema={domainSchema}
       isLoading={deleteDomainMutation.isPending}
       onConfirm={onDomainDelete}
+      descriptionBody={
+        domain.isImported ? (
+          <>
+            Are you sure you want to remove{" "}
+            <span className="font-semibold text-foreground">{domain.name}</span>{" "}
+            from useSend? The domain was imported from SES, so its SES identity
+            and DNS records are kept and other tools using it keep working.
+          </>
+        ) : undefined
+      }
       trigger={
         <Button variant="destructive" className="w-[150px]" size="sm">
           Delete domain

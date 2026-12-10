@@ -61,6 +61,11 @@ export interface paths {
                             isVerifying: boolean;
                             errorMessage?: string | null;
                             subdomain?: string | null;
+                            /**
+                             * @description Whether the domain was imported from an existing SES identity. Deleting an imported domain keeps the SES identity.
+                             * @default false
+                             */
+                            isImported: boolean;
                             verificationError?: string | null;
                             lastCheckedTime?: string | null;
                             dnsRecords: {
@@ -69,7 +74,7 @@ export interface paths {
                                  * @example TXT
                                  * @enum {string}
                                  */
-                                type: "MX" | "TXT";
+                                type: "MX" | "TXT" | "CNAME";
                                 /**
                                  * @description DNS record name
                                  * @example mail
@@ -158,6 +163,11 @@ export interface paths {
                             isVerifying: boolean;
                             errorMessage?: string | null;
                             subdomain?: string | null;
+                            /**
+                             * @description Whether the domain was imported from an existing SES identity. Deleting an imported domain keeps the SES identity.
+                             * @default false
+                             */
+                            isImported: boolean;
                             verificationError?: string | null;
                             lastCheckedTime?: string | null;
                             dnsRecords: {
@@ -166,7 +176,7 @@ export interface paths {
                                  * @example TXT
                                  * @enum {string}
                                  */
-                                type: "MX" | "TXT";
+                                type: "MX" | "TXT" | "CNAME";
                                 /**
                                  * @description DNS record name
                                  * @example mail
@@ -323,6 +333,11 @@ export interface paths {
                             isVerifying: boolean;
                             errorMessage?: string | null;
                             subdomain?: string | null;
+                            /**
+                             * @description Whether the domain was imported from an existing SES identity. Deleting an imported domain keeps the SES identity.
+                             * @default false
+                             */
+                            isImported: boolean;
                             verificationError?: string | null;
                             lastCheckedTime?: string | null;
                             dnsRecords: {
@@ -331,7 +346,7 @@ export interface paths {
                                  * @example TXT
                                  * @enum {string}
                                  */
-                                type: "MX" | "TXT";
+                                type: "MX" | "TXT" | "CNAME";
                                 /**
                                  * @description DNS record name
                                  * @example mail

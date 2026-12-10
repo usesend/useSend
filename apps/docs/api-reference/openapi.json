@@ -57,6 +57,11 @@
                       "isVerifying": { "type": "boolean", "default": false },
                       "errorMessage": { "type": "string", "nullable": true },
                       "subdomain": { "type": "string", "nullable": true },
+                      "isImported": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Whether the domain was imported from an existing SES identity. Deleting an imported domain keeps the SES identity."
+                      },
                       "verificationError": {
                         "type": "string",
                         "nullable": true
@@ -69,7 +74,7 @@
                           "properties": {
                             "type": {
                               "type": "string",
-                              "enum": ["MX", "TXT"],
+                              "enum": ["MX", "TXT", "CNAME"],
                               "description": "DNS record type",
                               "example": "TXT"
                             },
@@ -191,6 +196,11 @@
                     "isVerifying": { "type": "boolean", "default": false },
                     "errorMessage": { "type": "string", "nullable": true },
                     "subdomain": { "type": "string", "nullable": true },
+                    "isImported": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Whether the domain was imported from an existing SES identity. Deleting an imported domain keeps the SES identity."
+                    },
                     "verificationError": { "type": "string", "nullable": true },
                     "lastCheckedTime": { "type": "string", "nullable": true },
                     "dnsRecords": {
@@ -200,7 +210,7 @@
                         "properties": {
                           "type": {
                             "type": "string",
-                            "enum": ["MX", "TXT"],
+                            "enum": ["MX", "TXT", "CNAME"],
                             "description": "DNS record type",
                             "example": "TXT"
                           },
@@ -366,6 +376,11 @@
                     "isVerifying": { "type": "boolean", "default": false },
                     "errorMessage": { "type": "string", "nullable": true },
                     "subdomain": { "type": "string", "nullable": true },
+                    "isImported": {
+                      "type": "boolean",
+                      "default": false,
+                      "description": "Whether the domain was imported from an existing SES identity. Deleting an imported domain keeps the SES identity."
+                    },
                     "verificationError": { "type": "string", "nullable": true },
                     "lastCheckedTime": { "type": "string", "nullable": true },
                     "dnsRecords": {
@@ -375,7 +390,7 @@
                         "properties": {
                           "type": {
                             "type": "string",
-                            "enum": ["MX", "TXT"],
+                            "enum": ["MX", "TXT", "CNAME"],
                             "description": "DNS record type",
                             "example": "TXT"
                           },

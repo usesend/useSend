@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 
 import {
   createTRPCRouter,
@@ -12,6 +13,8 @@ import {
   deleteDomain,
   getDomain,
   getDomains,
+  importDomainIdentities,
+  listImportableDomainIdentities,
   updateDomain,
 } from "~/server/service/domain-service";
 import { sendEmail } from "~/server/service/email-service";
@@ -20,6 +23,24 @@ import {
   getValidSesRegions,
   sesRegionSchema,
 } from "~/lib/zod/ses-setting-schema";
+import { isPlatformAdmin } from "~/server/platform-admin";
+import { isSelfHosted } from "~/utils/common";
+
+/**
+ * Importing lists and claims identities of the instance's whole AWS account,
+ * so only the admin of a self-hosted instance may do it.
+ */
+const sesIdentityImportProcedure = teamProcedure.use(async ({ ctx, next }) => {
+  if (!isSelfHosted() || !(await isPlatformAdmin(ctx.session.user))) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Only the admin of a self-hosted instance can import SES identities",
+    });
+  }
+
+  return next();
+});
 
 export const domainRouter = createTRPCRouter({
   getAvailableRegions: protectedProcedure.query(async () => {
@@ -34,6 +55,28 @@ export const domainRouter = createTRPCRouter({
         ctx.team.id,
         input.name,
         input.region,
+        ctx.team.sesTenantId ?? undefined
+      );
+    }),
+
+  listImportableIdentities: sesIdentityImportProcedure
+    .input(z.object({ region: sesRegionSchema }))
+    .query(async ({ input }) => {
+      return listImportableDomainIdentities(input.region);
+    }),
+
+  importIdentities: sesIdentityImportProcedure
+    .input(
+      z.object({
+        region: sesRegionSchema,
+        names: z.array(z.string().min(1)).min(1).max(100),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      return importDomainIdentities(
+        ctx.team.id,
+        input.region,
+        input.names,
         ctx.team.sesTenantId ?? undefined
       );
     }),
