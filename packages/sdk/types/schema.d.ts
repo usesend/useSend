@@ -770,6 +770,11 @@ export interface paths {
                             contactBookId: string;
                             createdAt: string;
                             updatedAt: string;
+                            /**
+                             * @description When the contact confirmed its subscription via the double opt-in link. Null if it never did (e.g. subscribed via API or before double opt-in was enabled).
+                             * @example 2026-02-08T10:15:00.000Z
+                             */
+                            doubleOptInConfirmedAt: string | null;
                         }[];
                     };
                 };
@@ -856,6 +861,11 @@ export interface paths {
                             contactBookId: string;
                             createdAt: string;
                             updatedAt: string;
+                            /**
+                             * @description When the contact confirmed its subscription via the double opt-in link. Null if it never did (e.g. subscribed via API or before double opt-in was enabled).
+                             * @example 2026-02-08T10:15:00.000Z
+                             */
+                            doubleOptInConfirmedAt: string | null;
                         };
                     };
                 };

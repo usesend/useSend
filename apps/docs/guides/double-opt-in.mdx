@@ -89,6 +89,38 @@ When double opt-in is enabled, contacts have three possible statuses:
   only receive the double opt-in confirmation email.
 </Warning>
 
+## Proof of consent
+
+When a pending contact clicks the confirmation link, useSend stores the time of
+the confirmation in `doubleOptInConfirmedAt`. Unlike `updatedAt`, it is not
+changed by later edits to the contact, so you can use it to document that the
+subscriber confirmed their subscription (for example under GDPR).
+
+`doubleOptInConfirmedAt` is only set by the confirmation link. It stays `null`
+for contacts that were subscribed directly via the API, dashboard or CSV
+import, which lets you tell confirmed subscribers apart from contacts added
+without double opt-in.
+
+You can read it from the contact endpoints:
+
+```bash
+curl https://app.usesend.com/api/v1/contactBooks/{contactBookId}/contacts/{contactId} \
+  -H "Authorization: Bearer us_your_api_key"
+```
+
+```json
+{
+  "id": "cuiwqdj74rygf74",
+  "email": "alice@example.com",
+  "subscribed": true,
+  "doubleOptInConfirmedAt": "2026-02-08T10:15:00.000Z",
+  ...
+}
+```
+
+In the dashboard, hover the **Subscribed** status of a contact to see when it
+confirmed. The CSV export includes a **Double Opt-In Confirmed At** column.
+
 ## Customizing the confirmation email
 
 You can customize three aspects of the confirmation email:
