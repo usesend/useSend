@@ -9,7 +9,9 @@ const {
   mockCheckSendingHealth,
   mockClaimOutcome,
   mockReleaseOutcome,
+  mockScannerEngagementReason,
 } = vi.hoisted(() => ({
+  mockScannerEngagementReason: vi.fn(),
   mockReleaseOutcome: vi.fn(),
   mockCheckSendingHealth: vi.fn(),
   mockClaimOutcome: vi.fn(),
@@ -59,6 +61,10 @@ vi.mock("~/server/service/webhook-service", () => ({
 vi.mock("~/server/service/ses-outcome-claims", () => ({
   claimOutcome: mockClaimOutcome,
   releaseOutcome: mockReleaseOutcome,
+}));
+
+vi.mock("~/server/utils/email-scanner-ips", () => ({
+  scannerEngagementReason: mockScannerEngagementReason,
 }));
 
 vi.mock("~/server/service/sending-rules-service", () => ({
@@ -162,6 +168,7 @@ function buildEvent(eventType: "Open" | "Click"): SesEvent {
 describe("parseSesHook dashboard engagement usage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockScannerEngagementReason.mockReturnValue(null);
     mockDb.email.findUnique.mockResolvedValue(email);
     mockDb.emailEvent.create.mockResolvedValue({});
     mockDb.dailyEmailUsage.upsert.mockResolvedValue({});
@@ -335,5 +342,51 @@ describe("parseSesHook sending rules", () => {
     await parseSesHook(buildEvent("Open"));
 
     expect(mockCheckSendingHealth).not.toHaveBeenCalled();
+  });
+});
+
+describe("parseSesHook scanner engagement", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockDb.email.findUnique.mockResolvedValue(email);
+    mockDb.emailEvent.findFirst.mockResolvedValue(null);
+    mockDb.emailEvent.create.mockResolvedValue({});
+    mockDb.dailyEmailUsage.upsert.mockResolvedValue({});
+    mockWebhookEmit.mockResolvedValue(undefined);
+  });
+
+  it.each([
+    ["Open", "open", "apple_relay"],
+    ["Click", "click", "microsoft"],
+  ] as const)(
+    "does not record a %s from a scanner",
+    async (eventType, kind, reason) => {
+      mockScannerEngagementReason.mockReturnValue(reason);
+
+      await expect(parseSesHook(buildEvent(eventType))).resolves.toBe(true);
+
+      expect(mockScannerEngagementReason).toHaveBeenCalledWith(kind, {
+        ipAddress: "192.0.2.1",
+        timestamp: "2026-07-13T01:00:00.000Z",
+        userAgent: "test-agent",
+        ...(kind === "click"
+          ? { link: "https://example.com", linkTags: {} }
+          : {}),
+      });
+      expect(mockDb.$executeRaw).not.toHaveBeenCalled();
+      expect(mockDb.dailyEmailUsage.upsert).not.toHaveBeenCalled();
+      expect(mockDb.emailEvent.create).not.toHaveBeenCalled();
+      expect(mockUpdateCampaignAnalytics).not.toHaveBeenCalled();
+      expect(mockWebhookEmit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("records an open from the recipient", async () => {
+    mockScannerEngagementReason.mockReturnValue(null);
+
+    await parseSesHook(buildEvent("Open"));
+
+    expect(mockDb.emailEvent.create).toHaveBeenCalledTimes(1);
+    expect(mockWebhookEmit).toHaveBeenCalledTimes(1);
   });
 });
