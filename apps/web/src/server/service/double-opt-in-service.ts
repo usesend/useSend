@@ -46,6 +46,27 @@ function createDoubleOptInConfirmationUrl(contactId: string) {
   return `${env.NEXTAUTH_URL}/subscribe?${searchParams.toString()}`;
 }
 
+/**
+ * The sender used when a contact book has no double opt-in sender set:
+ * hello@ the team's oldest verified domain, or null if it has none.
+ */
+export async function getDoubleOptInFallbackFrom(teamId: number) {
+  const domain = await db.domain.findFirst({
+    where: {
+      teamId,
+      status: DomainStatus.SUCCESS,
+    },
+    select: {
+      name: true,
+    },
+    orderBy: {
+      createdAt: "asc",
+    },
+  });
+
+  return domain ? `hello@${domain.name}` : null;
+}
+
 export async function sendDoubleOptInConfirmationEmail({
   contactId,
   contactBookId,
@@ -88,26 +109,15 @@ export async function sendDoubleOptInConfirmationEmail({
   let from: string;
 
   if (!configuredFrom) {
-    const domain = await db.domain.findFirst({
-      where: {
-        teamId,
-        status: DomainStatus.SUCCESS,
-      },
-      select: {
-        name: true,
-      },
-      orderBy: {
-        createdAt: "asc",
-      },
-    });
+    const fallbackFrom = await getDoubleOptInFallbackFrom(teamId);
 
-    if (!domain) {
+    if (!fallbackFrom) {
       throw new Error(
         "Double opt-in requires at least one verified domain to send confirmation emails",
       );
     }
 
-    from = `hello@${domain.name}`;
+    from = fallbackFrom;
   } else {
     from = configuredFrom;
   }

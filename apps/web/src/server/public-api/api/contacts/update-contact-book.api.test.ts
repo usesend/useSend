@@ -7,6 +7,7 @@ const {
   mockDb,
   mockUpdateContactBook,
   mockValidateApiKeyDomainAccess,
+  mockGetDoubleOptInFallbackFrom,
 } = vi.hoisted(() => ({
   mockGetTeamFromToken: vi.fn(),
   mockRedis: {
@@ -21,6 +22,7 @@ const {
   },
   mockUpdateContactBook: vi.fn(),
   mockValidateApiKeyDomainAccess: vi.fn(),
+  mockGetDoubleOptInFallbackFrom: vi.fn(),
 }));
 
 vi.mock("~/server/public-api/auth", () => ({
@@ -42,6 +44,10 @@ vi.mock("~/server/service/contact-book-service", () => ({
 
 vi.mock("~/server/service/domain-service", () => ({
   validateApiKeyDomainAccess: mockValidateApiKeyDomainAccess,
+}));
+
+vi.mock("~/server/service/double-opt-in-service", () => ({
+  getDoubleOptInFallbackFrom: mockGetDoubleOptInFallbackFrom,
 }));
 
 vi.mock("~/utils/common", () => ({
@@ -77,6 +83,7 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
     mockDb.contactBook.findUnique.mockReset();
     mockUpdateContactBook.mockReset();
     mockValidateApiKeyDomainAccess.mockReset();
+    mockGetDoubleOptInFallbackFrom.mockReset();
 
     mockGetTeamFromToken.mockResolvedValue({
       id: 1,
@@ -402,5 +409,128 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
 
     expect(response.status).toBe(200);
     expect(mockValidateApiKeyDomainAccess).not.toHaveBeenCalled();
+  });
+  describe("domain-restricted key and the fallback double opt-in sender", () => {
+    beforeEach(() => {
+      mockGetTeamFromToken.mockResolvedValue({
+        id: 1,
+        apiRateLimit: 20,
+        apiKeyId: 11,
+        apiKey: { domainId: 5 },
+      });
+      mockGetDoubleOptInFallbackFrom.mockResolvedValue("hello@other.example");
+      mockValidateApiKeyDomainAccess.mockRejectedValue(
+        new UnsendApiError({
+          code: "FORBIDDEN",
+          message: "API key does not have access to domain: other.example",
+        }),
+      );
+    });
+
+    function mockExistingBook(
+      doubleOptInEnabled: boolean,
+      doubleOptInFrom: string | null,
+    ) {
+      mockDb.contactBook.findUnique.mockResolvedValue(
+        buildContactBook({ doubleOptInEnabled, doubleOptInFrom }),
+      );
+    }
+
+    async function patchBook(body: Record<string, unknown>) {
+      const app = getApp();
+      updateContactBookRoute(app);
+
+      return app.request("http://localhost/api/v1/contactBooks/cb_1", {
+        method: "PATCH",
+        headers: {
+          Authorization: "Bearer test-key",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+      });
+    }
+
+    it("rejects enabling double opt-in on a book with no sender", async () => {
+      mockExistingBook(false, null);
+
+      const response = await patchBook({ doubleOptInEnabled: true });
+
+      expect(response.status).toBe(403);
+      expect(mockValidateApiKeyDomainAccess).toHaveBeenCalledWith(
+        "hello@other.example",
+        1,
+        { domainId: 5 },
+      );
+      expect(mockUpdateContactBook).not.toHaveBeenCalled();
+    });
+
+    it("rejects changing the content of an enabled book with no sender", async () => {
+      mockExistingBook(true, null);
+
+      const response = await patchBook({
+        doubleOptInSubject: "Confirm",
+        doubleOptInContent: '{"type":"doc","content":[]}',
+      });
+
+      expect(response.status).toBe(403);
+      expect(mockUpdateContactBook).not.toHaveBeenCalled();
+    });
+
+    it("rejects clearing the sender of an enabled book", async () => {
+      mockExistingBook(true, "hello@example.com");
+
+      const response = await patchBook({ doubleOptInFrom: null });
+
+      expect(response.status).toBe(403);
+      expect(mockValidateApiKeyDomainAccess).toHaveBeenCalledWith(
+        "hello@other.example",
+        1,
+        { domainId: 5 },
+      );
+      expect(mockUpdateContactBook).not.toHaveBeenCalled();
+    });
+
+    it("allows it when the fallback sender is on the key's domain", async () => {
+      mockExistingBook(false, null);
+      mockGetDoubleOptInFallbackFrom.mockResolvedValue("hello@example.com");
+      mockValidateApiKeyDomainAccess.mockResolvedValue({
+        id: 5,
+        name: "example.com",
+      });
+      mockUpdateContactBook.mockResolvedValue(buildContactBook());
+
+      const response = await patchBook({ doubleOptInEnabled: true });
+
+      expect(response.status).toBe(200);
+      expect(mockUpdateContactBook).toHaveBeenCalledWith("cb_1", {
+        doubleOptInEnabled: true,
+      });
+    });
+
+    it("does not check updates that leave double opt-in alone", async () => {
+      mockExistingBook(true, null);
+      mockUpdateContactBook.mockResolvedValue(
+        buildContactBook({ name: "Leads" }),
+      );
+
+      const response = await patchBook({ name: "Leads" });
+
+      expect(response.status).toBe(200);
+      expect(mockGetDoubleOptInFallbackFrom).not.toHaveBeenCalled();
+      expect(mockValidateApiKeyDomainAccess).not.toHaveBeenCalled();
+    });
+
+    it("does not check disabling double opt-in", async () => {
+      mockExistingBook(true, null);
+      mockUpdateContactBook.mockResolvedValue(
+        buildContactBook({ doubleOptInEnabled: false }),
+      );
+
+      const response = await patchBook({ doubleOptInEnabled: false });
+
+      expect(response.status).toBe(200);
+      expect(mockGetDoubleOptInFallbackFrom).not.toHaveBeenCalled();
+      expect(mockValidateApiKeyDomainAccess).not.toHaveBeenCalled();
+    });
   });
 });

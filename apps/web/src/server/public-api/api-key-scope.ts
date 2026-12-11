@@ -1,5 +1,6 @@
 import { db } from "~/server/db";
 import { UnsendApiError } from "~/server/public-api/api-error";
+import { getDoubleOptInFallbackFrom } from "~/server/service/double-opt-in-service";
 import { validateApiKeyDomainAccess } from "~/server/service/domain-service";
 
 type ScopedTeam = {
@@ -44,18 +45,59 @@ export function assertApiKeyCanCreateDomains(team: ScopedTeam) {
   }
 }
 
+type DoubleOptInFields = {
+  doubleOptInEnabled?: boolean;
+  doubleOptInFrom?: string | null;
+  doubleOptInSubject?: string;
+  doubleOptInContent?: string;
+};
+
 /**
- * A domain-restricted key may only set a sender address on its own domain,
- * the same rule the email and campaign routes apply to `from`.
+ * A domain-restricted key may only set up double opt-in emails that send from
+ * its own domain, the same rule the email and campaign routes apply to `from`.
+ * Checks the sender the confirmation would actually use once the request is
+ * applied: the configured address, or the team's fallback when it's empty.
  */
-export async function assertApiKeyCanUseFromAddress(
+export async function assertApiKeyCanUseDoubleOptInSender(
   team: ScopedTeam,
-  from: string | null | undefined,
+  request: DoubleOptInFields,
+  current: { doubleOptInEnabled: boolean; doubleOptInFrom: string | null } = {
+    doubleOptInEnabled: false,
+    doubleOptInFrom: null,
+  },
 ) {
-  const normalizedFrom = from?.trim();
-  if (!team.apiKey.domainId || !normalizedFrom) {
+  if (!team.apiKey.domainId) {
     return;
   }
 
-  await validateApiKeyDomainAccess(normalizedFrom, team.id, team.apiKey);
+  const requestedFrom = request.doubleOptInFrom?.trim();
+  if (requestedFrom) {
+    await validateApiKeyDomainAccess(requestedFrom, team.id, team.apiKey);
+    return;
+  }
+
+  const changesDoubleOptIn =
+    request.doubleOptInEnabled !== undefined ||
+    request.doubleOptInFrom !== undefined ||
+    request.doubleOptInSubject !== undefined ||
+    request.doubleOptInContent !== undefined;
+  const enabled = request.doubleOptInEnabled ?? current.doubleOptInEnabled;
+
+  if (!changesDoubleOptIn || !enabled) {
+    return;
+  }
+
+  const configuredFrom =
+    request.doubleOptInFrom === undefined
+      ? current.doubleOptInFrom?.trim()
+      : undefined;
+  const effectiveFrom =
+    configuredFrom || (await getDoubleOptInFallbackFrom(team.id));
+
+  // No verified domain means no confirmation email can be sent at all.
+  if (!effectiveFrom) {
+    return;
+  }
+
+  await validateApiKeyDomainAccess(effectiveFrom, team.id, team.apiKey);
 }

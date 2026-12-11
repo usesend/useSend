@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { ContactBookSchema } from "~/lib/zod/contact-book-schema";
 import { db } from "~/server/db";
-import { assertApiKeyCanUseFromAddress } from "~/server/public-api/api-key-scope";
+import { assertApiKeyCanUseDoubleOptInSender } from "~/server/public-api/api-key-scope";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import {
   createContactBookUnlocked,
@@ -48,7 +48,7 @@ function createContactBook(app: PublicAPIApp) {
     const team = c.var.team;
     const body = c.req.valid("json");
 
-    await assertApiKeyCanUseFromAddress(team, body.doubleOptInFrom);
+    await assertApiKeyCanUseDoubleOptInSender(team, body);
 
     const hasOptionalFields =
       body.emoji !== undefined ||
