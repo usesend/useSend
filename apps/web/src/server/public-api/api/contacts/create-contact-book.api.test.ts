@@ -444,6 +444,7 @@ describe("POST /v1/contactBooks", () => {
       "hello@example.com",
       1,
       { domainId: 5 },
+      mockDb,
     );
     expect(mockCreateContactBook).toHaveBeenCalledTimes(1);
   });
@@ -562,11 +563,12 @@ describe("POST /v1/contactBooks", () => {
       });
 
       expect(response.status).toBe(403);
-      expect(mockGetDoubleOptInFallbackFrom).toHaveBeenCalledWith(1);
+      expect(mockGetDoubleOptInFallbackFrom).toHaveBeenCalledWith(1, mockDb);
       expect(mockValidateApiKeyDomainAccess).toHaveBeenCalledWith(
         "hello@other.example",
         1,
         { domainId: 5 },
+        mockDb,
       );
       expect(mockDb.$transaction).not.toHaveBeenCalled();
       expect(mockCreateContactBook).not.toHaveBeenCalled();
@@ -606,6 +608,7 @@ describe("POST /v1/contactBooks", () => {
         "hello@example.com",
         1,
         { domainId: 5 },
+        mockDb,
       );
       expect(mockCreateContactBook).toHaveBeenCalledTimes(1);
     });
@@ -657,11 +660,12 @@ describe("POST /v1/contactBooks", () => {
         const response = await createBook(body);
 
         expect(response.status).toBe(403);
-        expect(mockGetDoubleOptInFallbackFrom).toHaveBeenCalledWith(1);
+        expect(mockGetDoubleOptInFallbackFrom).toHaveBeenCalledWith(1, mockDb);
         expect(mockValidateApiKeyDomainAccess).toHaveBeenCalledWith(
           "hello@other.example",
           1,
           { domainId: 5 },
+          mockDb,
         );
         expect(mockDb.$transaction).not.toHaveBeenCalled();
         expect(mockCreateContactBook).not.toHaveBeenCalled();
@@ -687,6 +691,7 @@ describe("POST /v1/contactBooks", () => {
           "hello@example.com",
           1,
           { domainId: 5 },
+          mockDb,
         );
         expect(mockCreateContactBook).toHaveBeenCalledTimes(1);
       });

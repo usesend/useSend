@@ -375,6 +375,7 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
       "hello@other.example",
       1,
       { domainId: 5 },
+      mockTx,
     );
     expect(mockUpdateContactBook).not.toHaveBeenCalled();
   });
@@ -500,6 +501,7 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
         "hello@other.example",
         1,
         { domainId: 5 },
+        mockTx,
       );
       expect(mockUpdateContactBook).not.toHaveBeenCalled();
     });
@@ -526,6 +528,7 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
         "hello@other.example",
         1,
         { domainId: 5 },
+        mockTx,
       );
       expect(mockUpdateContactBook).not.toHaveBeenCalled();
     });
@@ -604,10 +607,12 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
         where: { id: "cb_1", teamId: 1 },
         select: { doubleOptInEnabled: true, doubleOptInFrom: true },
       });
+      expect(mockGetDoubleOptInFallbackFrom).toHaveBeenCalledWith(1, mockTx);
       expect(mockValidateApiKeyDomainAccess).toHaveBeenCalledWith(
         "hello@other.example",
         1,
         { domainId: 5 },
+        mockTx,
       );
       expect(mockUpdateContactBook).not.toHaveBeenCalled();
     });

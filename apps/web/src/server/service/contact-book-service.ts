@@ -7,7 +7,7 @@ import {
 } from "~/lib/constants/double-opt-in";
 import { db } from "../db";
 import { UnsendApiError } from "../public-api/api-error";
-import { validateDomainFromEmail } from "./domain-service";
+import { type DomainDbClient, validateDomainFromEmail } from "./domain-service";
 import { LimitService } from "./limit-service";
 import { withPlanLimitLock } from "./plan-limit-lock";
 import {
@@ -140,7 +140,7 @@ export async function updateContactBook(
     doubleOptInSubject?: string;
     doubleOptInContent?: string;
   },
-  client: ContactBookDbClient = db,
+  client: ContactBookDbClient & DomainDbClient = db,
 ) {
   const restData = { ...data };
   delete restData.variables;
@@ -195,7 +195,7 @@ export async function updateContactBook(
         });
       }
 
-      await validateDomainFromEmail(normalizedFrom, contactBook.teamId);
+      await validateDomainFromEmail(normalizedFrom, contactBook.teamId, client);
       updateData.doubleOptInFrom = normalizedFrom;
     }
   }

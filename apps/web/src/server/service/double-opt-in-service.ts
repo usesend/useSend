@@ -9,7 +9,7 @@ import {
 import { db } from "../db";
 import { logger } from "../logger/log";
 import { sendEmail } from "./email-service";
-import { validateDomainFromEmail } from "./domain-service";
+import { type DomainDbClient, validateDomainFromEmail } from "./domain-service";
 
 const DOUBLE_OPT_IN_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -50,8 +50,11 @@ function createDoubleOptInConfirmationUrl(contactId: string) {
  * The sender used when a contact book has no double opt-in sender set:
  * hello@ the team's oldest verified domain, or null if it has none.
  */
-export async function getDoubleOptInFallbackFrom(teamId: number) {
-  const domain = await db.domain.findFirst({
+export async function getDoubleOptInFallbackFrom(
+  teamId: number,
+  client: DomainDbClient = db,
+) {
+  const domain = await client.domain.findFirst({
     where: {
       teamId,
       status: DomainStatus.SUCCESS,

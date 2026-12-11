@@ -95,7 +95,7 @@ function updateContactBook(app: PublicAPIApp) {
         });
       }
 
-      await assertApiKeyCanUseDoubleOptInSender(team, body, current);
+      await assertApiKeyCanUseDoubleOptInSender(team, body, current, tx);
 
       return updateContactBookService(contactBookId, body, tx);
     });

@@ -2,7 +2,10 @@ import { NEW_CONTACT_BOOK_DOUBLE_OPT_IN_DEFAULTS } from "~/lib/constants/double-
 import { db } from "~/server/db";
 import { UnsendApiError } from "~/server/public-api/api-error";
 import { getDoubleOptInFallbackFrom } from "~/server/service/double-opt-in-service";
-import { validateApiKeyDomainAccess } from "~/server/service/domain-service";
+import {
+  type DomainDbClient,
+  validateApiKeyDomainAccess,
+} from "~/server/service/domain-service";
 
 type ScopedTeam = {
   id: number;
@@ -69,6 +72,7 @@ export async function assertApiKeyCanUseDoubleOptInSender(
     doubleOptInEnabled: boolean;
     doubleOptInFrom: string | null;
   } | null,
+  client: DomainDbClient = db,
 ) {
   if (!team.apiKey.domainId) {
     return;
@@ -76,7 +80,12 @@ export async function assertApiKeyCanUseDoubleOptInSender(
 
   const requestedFrom = request.doubleOptInFrom?.trim();
   if (requestedFrom) {
-    await validateApiKeyDomainAccess(requestedFrom, team.id, team.apiKey);
+    await validateApiKeyDomainAccess(
+      requestedFrom,
+      team.id,
+      team.apiKey,
+      client,
+    );
     return;
   }
 
@@ -101,12 +110,12 @@ export async function assertApiKeyCanUseDoubleOptInSender(
       ? existing?.doubleOptInFrom?.trim()
       : undefined;
   const effectiveFrom =
-    configuredFrom || (await getDoubleOptInFallbackFrom(team.id));
+    configuredFrom || (await getDoubleOptInFallbackFrom(team.id, client));
 
   // No verified domain means no confirmation email can be sent at all.
   if (!effectiveFrom) {
     return;
   }
 
-  await validateApiKeyDomainAccess(effectiveFrom, team.id, team.apiKey);
+  await validateApiKeyDomainAccess(effectiveFrom, team.id, team.apiKey, client);
 }
