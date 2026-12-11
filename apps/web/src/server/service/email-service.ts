@@ -100,7 +100,16 @@ async function renderTemplate(
  Send transactional email
  */
 export async function sendEmail(
-  emailContent: EmailContent & { teamId: number; apiKeyId?: number }
+  emailContent: EmailContent & {
+    teamId: number;
+    apiKeyId?: number;
+    /**
+     * false keeps the html and text out of the stored email: they go to the
+     * send queue only. For system emails (sign-in codes, invites) that
+     * self-hosted sends under a team, so the team can't read them back.
+     */
+    storeBody?: boolean;
+  }
 ) {
   const {
     to,
@@ -119,6 +128,7 @@ export async function sendEmail(
     apiKeyId,
     inReplyToId,
     headers,
+    storeBody = true,
   } = emailContent;
   let subject = subjectFromApiCall;
   let html = htmlFromApiCall;
@@ -194,8 +204,8 @@ export async function sendEmail(
         domainId: domain.id,
         latestStatus: "SUPPRESSED",
         apiId: apiKeyId,
-        text,
-        html,
+        text: storeBody ? text : undefined,
+        html: storeBody ? html : undefined,
         cc: ccEmails.length > 0 ? ccEmails : undefined,
         bcc: bccEmails.length > 0 ? bccEmails : undefined,
         inReplyToId,
@@ -283,8 +293,8 @@ export async function sendEmail(
         : undefined,
       cc: filteredCcEmails.length > 0 ? filteredCcEmails : undefined,
       bcc: filteredBccEmails.length > 0 ? filteredBccEmails : undefined,
-      text,
-      html,
+      text: storeBody ? text : undefined,
+      html: storeBody ? html : undefined,
       teamId,
       domainId: domain.id,
       attachments: attachments ? JSON.stringify(attachments) : undefined,
@@ -303,7 +313,8 @@ export async function sendEmail(
       domain.region,
       true,
       undefined,
-      delay
+      delay,
+      storeBody ? undefined : { text, html }
     );
   } catch (error: any) {
     await db.emailEvent.create({
