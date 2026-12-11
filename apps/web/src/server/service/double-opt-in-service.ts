@@ -9,7 +9,10 @@ import {
 import { db } from "../db";
 import { logger } from "../logger/log";
 import { sendEmail } from "./email-service";
-import { type DomainDbClient, validateDomainFromEmail } from "./domain-service";
+import {
+  type DomainDbClient,
+  validateDomainFromEmail,
+} from "~/server/service/domain-service";
 
 const DOUBLE_OPT_IN_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 

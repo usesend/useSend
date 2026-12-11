@@ -7,7 +7,10 @@ import {
 } from "~/lib/constants/double-opt-in";
 import { db } from "../db";
 import { UnsendApiError } from "../public-api/api-error";
-import { type DomainDbClient, validateDomainFromEmail } from "./domain-service";
+import {
+  type DomainDbClient,
+  validateDomainFromEmail,
+} from "~/server/service/domain-service";
 import { LimitService } from "./limit-service";
 import { withPlanLimitLock } from "./plan-limit-lock";
 import {
