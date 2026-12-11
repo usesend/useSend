@@ -4,10 +4,45 @@ import { authOptions } from "~/server/auth";
 import { env } from "~/env";
 import { getRedis, redisKey } from "~/server/redis";
 import { logger } from "~/server/logger/log";
+import {
+  clearEmailSignInLock,
+  handleEmailSignInCallback,
+  isEmailCallbackRoute,
+  isEmailSignInRoute,
+} from "~/server/email-signin-attempts";
 
 const handler = NextAuth(authOptions);
 
-export { handler as GET };
+async function getNextAuthParams(ctx: any): Promise<string[] | undefined> {
+  return (await ctx?.params)?.nextauth;
+}
+
+async function getRequestEmail(req: Request): Promise<string | null> {
+  try {
+    const contentType = req.headers.get("content-type") ?? "";
+    const clone = req.clone();
+    if (contentType.includes("application/json")) {
+      const body = await clone.json();
+      return typeof body?.email === "string" ? body.email : null;
+    }
+    if (contentType.includes("application/x-www-form-urlencoded")) {
+      // NextAuth reads the form with Object.fromEntries, so the last value wins.
+      return (
+        new URLSearchParams(await clone.text()).getAll("email").at(-1) ?? null
+      );
+    }
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+export async function GET(req: Request, ctx: any) {
+  if (isEmailCallbackRoute(await getNextAuthParams(ctx))) {
+    return handleEmailSignInCallback(req, () => handler(req, ctx));
+  }
+  return handler(req, ctx);
+}
 
 function getClientIp(req: Request): string | null {
   const h = req.headers;
@@ -80,6 +115,15 @@ export async function POST(req: Request, ctx: any) {
         logger.error({ err: error }, "Auth email rate limit failed");
       }
     }
+  }
+
+  const nextauth = await getNextAuthParams(ctx);
+  if (isEmailCallbackRoute(nextauth)) {
+    return handleEmailSignInCallback(req, () => handler(req, ctx));
+  }
+  if (isEmailSignInRoute(nextauth)) {
+    const email = await getRequestEmail(req);
+    if (email) await clearEmailSignInLock(email);
   }
   return handler(req, ctx);
 }
