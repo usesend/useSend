@@ -185,6 +185,7 @@ describe("contact-book-service", () => {
     expect(mockValidateDomainFromEmail).toHaveBeenCalledWith(
       "Newsletter <hello@example.com>",
       12,
+      mockDb,
     );
     expect(mockDb.contactBook.update).toHaveBeenCalledWith({
       where: { id: "book_1" },
