@@ -168,11 +168,20 @@ describe("EmailQueueService send retries", () => {
     EmailQueueService.initializeQueue("us-east-1", 14, 100);
   });
 
-  function process(job: { attemptsMade: number; attempts: number }) {
+  function process(job: {
+    attemptsMade: number;
+    attempts: number;
+    content?: { text?: string; html?: string };
+  }) {
     const worker = workers.find((w) => w.name === "us-east-1-transaction")!;
     return worker.processor({
       id: email.id,
-      data: { emailId: email.id, timestamp: Date.now(), teamId: email.teamId },
+      data: {
+        emailId: email.id,
+        timestamp: Date.now(),
+        teamId: email.teamId,
+        content: job.content,
+      },
       attemptsMade: job.attemptsMade,
       opts: { attempts: job.attempts },
     } as unknown as Parameters<Processor>[0]);
@@ -286,5 +295,35 @@ describe("EmailQueueService send retries", () => {
       },
     });
     expect(mockDb.emailEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("sends a body that came with the job and doesn't store it", async () => {
+    mockDb.email.findUnique.mockResolvedValue({
+      ...email,
+      html: null,
+      text: null,
+    });
+    mockSendRawEmail.mockResolvedValueOnce("ses-message-id");
+
+    await process({
+      attemptsMade: 0,
+      attempts: 3,
+      content: { text: "Your code: ABC123", html: "<p>ABC123</p>" },
+    });
+
+    expect(mockSendRawEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "Your code: ABC123",
+        html: "<p>ABC123</p>",
+      }),
+    );
+    expect(mockDb.email.update).toHaveBeenCalledWith({
+      where: { id: email.id },
+      data: {
+        sesEmailId: "ses-message-id",
+        attachments: null,
+        headers: null,
+      },
+    });
   });
 });

@@ -134,6 +134,9 @@ export async function sendMail(
       text,
       html,
       replyTo,
+      // System emails (sign-in codes, invites) are sent under the team, so
+      // keep their contents out of the team's email log.
+      storeBody: false,
     });
   } else if (env.UNSEND_API_KEY && (env.FROM_EMAIL || fromOverride)) {
     const fromAddress = fromOverride ?? env.FROM_EMAIL!;

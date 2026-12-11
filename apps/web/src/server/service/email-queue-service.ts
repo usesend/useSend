@@ -22,6 +22,8 @@ type QueueEmailJob = TeamJob<{
   timestamp: number;
   unsubUrl?: string;
   isBulk?: boolean;
+  /** The body, when it isn't stored on the email (system emails). */
+  content?: { text?: string; html?: string };
 }>;
 
 // A queued email is retried only when SES explicitly refused it for sending
@@ -177,6 +179,7 @@ export class EmailQueueService {
     transactional: boolean,
     unsubUrl?: string,
     delay?: number,
+    content?: { text?: string; html?: string },
   ) {
     if (!this.initialized) {
       await this.init();
@@ -196,6 +199,7 @@ export class EmailQueueService {
         unsubUrl,
         isBulk,
         teamId,
+        content,
       },
       { jobId: emailId, delay, ...EMAIL_JOB_OPTIONS },
     );
@@ -415,11 +419,15 @@ async function executeEmail(job: QueueEmailJob) {
   const unsubUrl = job.data.unsubUrl;
   const isBulk = job.data.isBulk;
 
-  const text = email.text
-    ? email.text
-    : email.campaignId && email.html
-      ? htmlToText(email.html)
-      : undefined;
+  const content = job.data.content;
+  const html = content ? content.html : (email.html ?? undefined);
+  const text = content
+    ? content.text
+    : email.text
+      ? email.text
+      : email.campaignId && email.html
+        ? htmlToText(email.html)
+        : undefined;
   let subject = email.subject;
 
   if (email.campaignId && email.contactId && subject.includes("{{")) {
@@ -507,7 +515,7 @@ async function executeEmail(job: QueueEmailJob) {
       bcc: email.bcc,
       cc: email.cc,
       text,
-      html: email.html ?? undefined,
+      html,
       region: domain?.region ?? env.AWS_DEFAULT_REGION,
       configurationSetName,
       attachments: attachments.length > 0 ? attachments : undefined,
@@ -524,10 +532,16 @@ async function executeEmail(job: QueueEmailJob) {
       `[EmailQueueService]: Email sent`,
     );
 
-    // Delete attachments and headers after sending the email
+    // Delete attachments and headers after sending the email. A body that
+    // came with the job isn't stored on the email, so it isn't written back.
     await db.email.update({
       where: { id: email.id },
-      data: { sesEmailId: messageId, text, attachments: null, headers: null },
+      data: {
+        sesEmailId: messageId,
+        ...(content ? {} : { text }),
+        attachments: null,
+        headers: null,
+      },
     });
   } catch (error: any) {
     const attempt = job.attemptsMade + 1;
