@@ -43,6 +43,7 @@ vi.mock("~/server/logger/log", () => ({
 import {
   EMAIL_SIGNIN_ATTEMPT_WINDOW_SECONDS,
   MAX_EMAIL_SIGNIN_FAILURES,
+  REDIS_TIMEOUT_MS,
   handleEmailSignInCallback,
   isEmailCallbackRoute,
   isEmailVerificationFailure,
@@ -203,7 +204,21 @@ describe("email sign-in attempt limit", () => {
       handle,
     );
     expect(handle).not.toHaveBeenCalled();
-    expect(res.headers.get("location")).toBe(
+    // Answered in the same `{ url }` format NextAuth uses for json=true.
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+    expect(await res.json()).toEqual({
+      url: "/api/auth/error?error=Verification",
+    });
+
+    // A POST without json=true still gets a redirect.
+    const plainPost = new Request(
+      `${BASE}/callback/email?email=user@example.com&token=abcde`,
+      { method: "POST" },
+    );
+    const redirected = await handleEmailSignInCallback(plainPost, handle);
+    expect(redirected.status).toBe(302);
+    expect(redirected.headers.get("location")).toBe(
       "/api/auth/error?error=Verification",
     );
   });
@@ -263,6 +278,39 @@ describe("email sign-in attempt limit", () => {
       handle,
     );
     expect(handle).toHaveBeenCalledOnce();
+  });
+
+  it("fails open when Redis does not answer", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.redis.eval.mockReturnValueOnce(new Promise<number>(() => {}));
+      const handle = vi.fn(rightCode);
+      const result = handleEmailSignInCallback(
+        callbackRequest("user@example.com"),
+        handle,
+      );
+      await vi.advanceTimersByTimeAsync(REDIS_TIMEOUT_MS);
+      const res = await result;
+      expect(handle).toHaveBeenCalledOnce();
+      expect(res.headers.get("location")).toBe(
+        "https://app.example.com/dashboard",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a new code request does not wait on an unresponsive Redis", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.redis.get.mockReturnValueOnce(new Promise<string>(() => {}));
+      const done = prepareNewEmailSignInCode("user@example.com");
+      await vi.advanceTimersByTimeAsync(REDIS_TIMEOUT_MS);
+      await expect(done).resolves.toBeUndefined();
+      expect(mocks.deleteMany).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a new code request always deletes older codes", async () => {

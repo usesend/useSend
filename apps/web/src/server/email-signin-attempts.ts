@@ -40,12 +40,31 @@ end
 return count
 `;
 
+/**
+ * The shared Redis client queues commands while disconnected and never gives
+ * up, so bound each call. A timeout counts as a Redis error (fail open).
+ */
+export const REDIS_TIMEOUT_MS = 1000;
+
+function withRedisTimeout<T>(operation: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("Redis command timed out")),
+      REDIS_TIMEOUT_MS,
+    );
+  });
+  return Promise.race([operation, timeout]).finally(() => clearTimeout(timer));
+}
+
 async function incrementAttempts(key: string) {
-  const count = await getRedis().eval(
-    INCR_WITH_TTL_SCRIPT,
-    1,
-    key,
-    EMAIL_SIGNIN_ATTEMPT_WINDOW_SECONDS,
+  const count = await withRedisTimeout(
+    getRedis().eval(
+      INCR_WITH_TTL_SCRIPT,
+      1,
+      key,
+      EMAIL_SIGNIN_ATTEMPT_WINDOW_SECONDS,
+    ),
   );
   return Number(count);
 }
@@ -94,15 +113,35 @@ async function isEmailSignInSuccess(response: Response) {
   return !!url && !url.pathname.endsWith("/error");
 }
 
-function verificationErrorRedirect(req: Request) {
+/** Mirrors NextAuth's route handler: a POST body with `json=true` gets `{ url }`. */
+async function wantsJsonResult(req: Request) {
+  if (req.method !== "POST") return false;
+  try {
+    const contentType = req.headers.get("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      const body = await req.clone().json();
+      return body?.json === "true";
+    }
+    if (contentType.includes("application/x-www-form-urlencoded")) {
+      const body = new URLSearchParams(await req.clone().text());
+      return body.getAll("json").at(-1) === "true";
+    }
+  } catch {
+    // unreadable body: NextAuth would not treat it as JSON either
+  }
+  return false;
+}
+
+async function verificationErrorResult(req: Request) {
   const { pathname } = new URL(req.url);
   const callbackIndex = pathname.indexOf("/callback/");
   const authBasePath =
     callbackIndex >= 0 ? pathname.slice(0, callbackIndex) : "/api/auth";
-  return new Response(null, {
-    status: 302,
-    headers: { Location: `${authBasePath}/error?error=Verification` },
-  });
+  const url = `${authBasePath}/error?error=Verification`;
+  if (await wantsJsonResult(req)) {
+    return Response.json({ url });
+  }
+  return new Response(null, { status: 302, headers: { Location: url } });
 }
 
 /** True for `/api/auth/callback/email` (GET or POST), using NextAuth's route params. */
@@ -130,7 +169,7 @@ export async function handleEmailSignInCallback(
   // NextAuth reads the query with Object.fromEntries, so the last value wins.
   const rawEmail = new URL(req.url).searchParams.getAll("email").at(-1);
   if (!rawEmail) {
-    return verificationErrorRedirect(req);
+    return verificationErrorResult(req);
   }
 
   const email = normalizeSignInEmail(rawEmail);
@@ -146,7 +185,7 @@ export async function handleEmailSignInCallback(
 
   if (attempts > MAX_EMAIL_SIGNIN_FAILURES) {
     logger.warn("Email sign-in attempt limit exceeded");
-    return verificationErrorRedirect(req);
+    return verificationErrorResult(req);
   }
 
   const response = await handle();
@@ -159,7 +198,7 @@ export async function handleEmailSignInCallback(
         });
       }
     } else if (await isEmailSignInSuccess(response)) {
-      await getRedis().del(key);
+      await withRedisTimeout(getRedis().del(key));
     }
   } catch (error) {
     logger.error({ err: error }, "Email sign-in attempt tracking failed");
@@ -186,9 +225,9 @@ export async function prepareNewEmailSignInCode(rawEmail: string) {
   const key = attemptsKey(identifier);
   try {
     const redis = getRedis();
-    const attempts = Number(await redis.get(key));
+    const attempts = Number(await withRedisTimeout(redis.get(key)));
     if (attempts >= MAX_EMAIL_SIGNIN_FAILURES) {
-      await redis.del(key);
+      await withRedisTimeout(redis.del(key));
     }
   } catch (error) {
     logger.error({ err: error }, "Email sign-in attempt reset failed");
