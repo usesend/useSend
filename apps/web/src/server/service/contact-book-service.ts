@@ -3,6 +3,7 @@ import {
   DEFAULT_DOUBLE_OPT_IN_CONTENT,
   DEFAULT_DOUBLE_OPT_IN_SUBJECT,
   hasDoubleOptInUrlPlaceholder,
+  NEW_CONTACT_BOOK_DOUBLE_OPT_IN_DEFAULTS,
 } from "~/lib/constants/double-opt-in";
 import { db } from "../db";
 import { UnsendApiError } from "../public-api/api-error";
@@ -93,9 +94,7 @@ export async function createContactBookUnlocked(
       teamId,
       properties: {},
       variables: normalizedVariables,
-      doubleOptInEnabled: true,
-      doubleOptInSubject: DEFAULT_DOUBLE_OPT_IN_SUBJECT,
-      doubleOptInContent: DEFAULT_DOUBLE_OPT_IN_CONTENT,
+      ...NEW_CONTACT_BOOK_DOUBLE_OPT_IN_DEFAULTS,
     },
   });
 

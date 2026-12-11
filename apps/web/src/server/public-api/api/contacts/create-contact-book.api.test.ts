@@ -492,7 +492,7 @@ describe("POST /v1/contactBooks", () => {
     });
   });
 
-  it("skips the sender check for a domain-restricted key clearing the sender", async () => {
+  it("skips the sender check for a domain-restricted key creating a disabled book without a sender", async () => {
     mockGetTeamFromToken.mockResolvedValue({
       id: 1,
       apiRateLimit: 20,
@@ -513,14 +513,17 @@ describe("POST /v1/contactBooks", () => {
       },
       body: JSON.stringify({
         name: "Announcements",
+        doubleOptInEnabled: false,
         doubleOptInFrom: null,
       }),
     });
 
     expect(response.status).toBe(200);
+    expect(mockGetDoubleOptInFallbackFrom).not.toHaveBeenCalled();
     expect(mockValidateApiKeyDomainAccess).not.toHaveBeenCalled();
   });
-  describe("domain-restricted key enabling double opt-in without a sender", () => {
+
+  describe("domain-restricted key and the fallback double opt-in sender", () => {
     beforeEach(() => {
       mockGetTeamFromToken.mockResolvedValue({
         id: 1,
@@ -618,7 +621,7 @@ describe("POST /v1/contactBooks", () => {
       expect(mockValidateApiKeyDomainAccess).not.toHaveBeenCalled();
     });
 
-    it("does not look up a fallback when double opt-in stays disabled", async () => {
+    it("does not look up a fallback when double opt-in is disabled", async () => {
       mockCreateContactBook.mockResolvedValue(
         buildContactBook({ id: "cb_10" }),
       );
@@ -626,11 +629,67 @@ describe("POST /v1/contactBooks", () => {
         buildContactBook({ id: "cb_10", doubleOptInEnabled: false }),
       );
 
-      const response = await createBook({ doubleOptInSubject: "Confirm" });
+      const response = await createBook({
+        doubleOptInEnabled: false,
+        doubleOptInSubject: "Confirm",
+      });
 
       expect(response.status).toBe(200);
       expect(mockGetDoubleOptInFallbackFrom).not.toHaveBeenCalled();
       expect(mockValidateApiKeyDomainAccess).not.toHaveBeenCalled();
+    });
+
+    // New books start with double opt-in enabled and no sender, so the
+    // fallback sender is checked even when no double opt-in fields are sent.
+    describe.each([
+      ["no double opt-in fields", {}],
+      ["only a subject", { doubleOptInSubject: "Confirm" }],
+    ])("created with %s", (_label, body) => {
+      it("rejects when the fallback sender is on another domain", async () => {
+        mockGetDoubleOptInFallbackFrom.mockResolvedValue("hello@other.example");
+        mockValidateApiKeyDomainAccess.mockRejectedValue(
+          new UnsendApiError({
+            code: "FORBIDDEN",
+            message: "API key does not have access to domain: other.example",
+          }),
+        );
+
+        const response = await createBook(body);
+
+        expect(response.status).toBe(403);
+        expect(mockGetDoubleOptInFallbackFrom).toHaveBeenCalledWith(1);
+        expect(mockValidateApiKeyDomainAccess).toHaveBeenCalledWith(
+          "hello@other.example",
+          1,
+          { domainId: 5 },
+        );
+        expect(mockDb.$transaction).not.toHaveBeenCalled();
+        expect(mockCreateContactBook).not.toHaveBeenCalled();
+      });
+
+      it("allows it when the fallback sender is on the key's domain", async () => {
+        mockGetDoubleOptInFallbackFrom.mockResolvedValue("hello@example.com");
+        mockValidateApiKeyDomainAccess.mockResolvedValue({
+          id: 5,
+          name: "example.com",
+        });
+        mockCreateContactBook.mockResolvedValue(
+          buildContactBook({ id: "cb_11" }),
+        );
+        mockUpdateContactBook.mockResolvedValue(
+          buildContactBook({ id: "cb_11" }),
+        );
+
+        const response = await createBook(body);
+
+        expect(response.status).toBe(200);
+        expect(mockValidateApiKeyDomainAccess).toHaveBeenCalledWith(
+          "hello@example.com",
+          1,
+          { domainId: 5 },
+        );
+        expect(mockCreateContactBook).toHaveBeenCalledTimes(1);
+      });
     });
   });
 });

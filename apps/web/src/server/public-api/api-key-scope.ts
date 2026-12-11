@@ -1,3 +1,4 @@
+import { NEW_CONTACT_BOOK_DOUBLE_OPT_IN_DEFAULTS } from "~/lib/constants/double-opt-in";
 import { db } from "~/server/db";
 import { UnsendApiError } from "~/server/public-api/api-error";
 import { getDoubleOptInFallbackFrom } from "~/server/service/double-opt-in-service";
@@ -57,14 +58,17 @@ type DoubleOptInFields = {
  * its own domain, the same rule the email and campaign routes apply to `from`.
  * Checks the sender the confirmation would actually use once the request is
  * applied: the configured address, or the team's fallback when it's empty.
+ *
+ * `existing` is the contact book being updated, or null when creating one, in
+ * which case the new book's double opt-in defaults apply and are always checked.
  */
 export async function assertApiKeyCanUseDoubleOptInSender(
   team: ScopedTeam,
   request: DoubleOptInFields,
-  current: { doubleOptInEnabled: boolean; doubleOptInFrom: string | null } = {
-    doubleOptInEnabled: false,
-    doubleOptInFrom: null,
-  },
+  existing: {
+    doubleOptInEnabled: boolean;
+    doubleOptInFrom: string | null;
+  } | null,
 ) {
   if (!team.apiKey.domainId) {
     return;
@@ -77,11 +81,16 @@ export async function assertApiKeyCanUseDoubleOptInSender(
   }
 
   const changesDoubleOptIn =
+    existing === null ||
     request.doubleOptInEnabled !== undefined ||
     request.doubleOptInFrom !== undefined ||
     request.doubleOptInSubject !== undefined ||
     request.doubleOptInContent !== undefined;
-  const enabled = request.doubleOptInEnabled ?? current.doubleOptInEnabled;
+  const enabled =
+    request.doubleOptInEnabled ??
+    (existing
+      ? existing.doubleOptInEnabled
+      : NEW_CONTACT_BOOK_DOUBLE_OPT_IN_DEFAULTS.doubleOptInEnabled);
 
   if (!changesDoubleOptIn || !enabled) {
     return;
@@ -89,7 +98,7 @@ export async function assertApiKeyCanUseDoubleOptInSender(
 
   const configuredFrom =
     request.doubleOptInFrom === undefined
-      ? current.doubleOptInFrom?.trim()
+      ? existing?.doubleOptInFrom?.trim()
       : undefined;
   const effectiveFrom =
     configuredFrom || (await getDoubleOptInFallbackFrom(team.id));

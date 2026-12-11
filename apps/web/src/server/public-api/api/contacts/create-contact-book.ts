@@ -48,7 +48,7 @@ function createContactBook(app: PublicAPIApp) {
     const team = c.var.team;
     const body = c.req.valid("json");
 
-    await assertApiKeyCanUseDoubleOptInSender(team, body);
+    await assertApiKeyCanUseDoubleOptInSender(team, body, null);
 
     const hasOptionalFields =
       body.emoji !== undefined ||
