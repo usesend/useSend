@@ -3,12 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
   const store = new Map<string, number>();
   const redis = {
-    incr: vi.fn(async (key: string) => {
-      const next = (store.get(key) ?? 0) + 1;
-      store.set(key, next);
-      return next;
-    }),
-    expire: vi.fn(async () => 1),
+    // Stands in for the INCR + EXPIRE Lua script.
+    eval: vi.fn(
+      async (_script: string, _numKeys: number, key: string, _ttl: number) => {
+        const next = (store.get(key) ?? 0) + 1;
+        store.set(key, next);
+        return next;
+      },
+    ),
     get: vi.fn(async (key: string) => {
       const value = store.get(key);
       return value === undefined ? null : String(value);
@@ -41,11 +43,12 @@ vi.mock("~/server/logger/log", () => ({
 import {
   EMAIL_SIGNIN_ATTEMPT_WINDOW_SECONDS,
   MAX_EMAIL_SIGNIN_FAILURES,
-  clearEmailSignInLock,
   handleEmailSignInCallback,
   isEmailCallbackRoute,
   isEmailVerificationFailure,
   normalizeSignInEmail,
+  prepareNewEmailSignInCode,
+  toNextAuthIdentifier,
 } from "~/server/email-signin-attempts";
 
 const BASE = "https://app.example.com/api/auth";
@@ -58,6 +61,23 @@ function callbackRequest(email: string | null, token = "abcde") {
 
 function redirect(location: string) {
   return new Response(null, { status: 302, headers: { Location: location } });
+}
+
+function callbackPost(email: string, token = "abcde") {
+  const params = new URLSearchParams({ email, token });
+  return new Request(`${BASE}/callback/email?${params}`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ json: "true" }),
+  });
+}
+
+/** What NextAuth's route handler returns for `json=true` requests. */
+function jsonResult(url: string) {
+  return new Response(JSON.stringify({ url }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
 }
 
 const wrongCode = () =>
@@ -77,19 +97,35 @@ describe("email sign-in attempt limit", () => {
     expect(normalizeSignInEmail("  User@Example.COM ")).toBe(
       "user@example.com",
     );
+    expect(toNextAuthIdentifier("User@Example.com,other.com")).toBe(
+      "user@example.com",
+    );
+    expect(toNextAuthIdentifier("not-an-email")).toBeNull();
+    expect(toNextAuthIdentifier("a@b@example.com")).toBeNull();
   });
 
-  it("detects NextAuth's wrong-code redirect", () => {
+  it("detects NextAuth's wrong-code result", async () => {
     expect(
-      isEmailVerificationFailure(redirect(`${BASE}/error?error=Verification`)),
+      await isEmailVerificationFailure(
+        redirect(`${BASE}/error?error=Verification`),
+      ),
     ).toBe(true);
     expect(
-      isEmailVerificationFailure(redirect(`${BASE}/error?error=AccessDenied`)),
+      await isEmailVerificationFailure(
+        jsonResult(`${BASE}/error?error=Verification`),
+      ),
+    ).toBe(true);
+    expect(
+      await isEmailVerificationFailure(
+        redirect(`${BASE}/error?error=AccessDenied`),
+      ),
     ).toBe(false);
     expect(
-      isEmailVerificationFailure(redirect("https://app.example.com/dashboard")),
+      await isEmailVerificationFailure(
+        redirect("https://app.example.com/dashboard"),
+      ),
     ).toBe(false);
-    expect(isEmailVerificationFailure(new Response("ok"))).toBe(false);
+    expect(await isEmailVerificationFailure(new Response("ok"))).toBe(false);
   });
 
   it("matches the email callback route only", () => {
@@ -100,6 +136,19 @@ describe("email sign-in attempt limit", () => {
     expect(isEmailCallbackRoute(undefined)).toBe(false);
   });
 
+  it("counts attempts with the windowed, atomic increment", async () => {
+    await handleEmailSignInCallback(
+      callbackRequest("user@example.com"),
+      wrongCode,
+    );
+    expect(mocks.redis.eval).toHaveBeenCalledWith(
+      expect.stringContaining("EXPIRE"),
+      1,
+      KEY,
+      EMAIL_SIGNIN_ATTEMPT_WINDOW_SECONDS,
+    );
+  });
+
   it("revokes codes after the limit and rejects further attempts", async () => {
     for (let i = 1; i < MAX_EMAIL_SIGNIN_FAILURES; i++) {
       await handleEmailSignInCallback(
@@ -108,10 +157,6 @@ describe("email sign-in attempt limit", () => {
       );
     }
     expect(mocks.deleteMany).not.toHaveBeenCalled();
-    expect(mocks.redis.expire).toHaveBeenCalledWith(
-      KEY,
-      EMAIL_SIGNIN_ATTEMPT_WINDOW_SECONDS,
-    );
 
     await handleEmailSignInCallback(
       callbackRequest("User@Example.com"),
@@ -128,6 +173,36 @@ describe("email sign-in attempt limit", () => {
     );
     expect(handle).not.toHaveBeenCalled();
     expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(
+      "/api/auth/error?error=Verification",
+    );
+  });
+
+  it("holds the limit when the callback is POSTed with json=true", async () => {
+    const jsonWrongCode = () =>
+      Promise.resolve(jsonResult(`${BASE}/error?error=Verification`));
+
+    for (let i = 0; i < MAX_EMAIL_SIGNIN_FAILURES; i++) {
+      const res = await handleEmailSignInCallback(
+        callbackPost("user@example.com"),
+        jsonWrongCode,
+      );
+      expect(res.status).toBe(200);
+    }
+    // The 5th JSON failure is detected and revokes the codes.
+    expect(mocks.deleteMany).toHaveBeenCalledWith({
+      where: { identifier: "user@example.com" },
+    });
+
+    // Further attempts never reach NextAuth, whatever the response mode.
+    const handle = vi.fn(() =>
+      Promise.resolve(jsonResult("https://app.example.com/dashboard")),
+    );
+    const res = await handleEmailSignInCallback(
+      callbackPost("user@example.com"),
+      handle,
+    );
+    expect(handle).not.toHaveBeenCalled();
     expect(res.headers.get("location")).toBe(
       "/api/auth/error?error=Verification",
     );
@@ -152,6 +227,17 @@ describe("email sign-in attempt limit", () => {
     expect(mocks.store.has(KEY)).toBe(false);
   });
 
+  it("resets the counter after a successful json=true sign-in", async () => {
+    await handleEmailSignInCallback(callbackPost("user@example.com"), () =>
+      Promise.resolve(jsonResult(`${BASE}/error?error=Verification`)),
+    );
+    expect(mocks.store.get(KEY)).toBe(1);
+    await handleEmailSignInCallback(callbackPost("user@example.com"), () =>
+      Promise.resolve(jsonResult("https://app.example.com/dashboard")),
+    );
+    expect(mocks.store.has(KEY)).toBe(false);
+  });
+
   it("counts the email NextAuth uses when the parameter is repeated", async () => {
     const req = new Request(
       `${BASE}/callback/email?email=other@example.com&email=user@example.com&token=abcde`,
@@ -170,7 +256,7 @@ describe("email sign-in attempt limit", () => {
   });
 
   it("fails open when Redis is unavailable", async () => {
-    mocks.redis.incr.mockRejectedValueOnce(new Error("down"));
+    mocks.redis.eval.mockRejectedValueOnce(new Error("down"));
     const handle = vi.fn(rightCode);
     await handleEmailSignInCallback(
       callbackRequest("user@example.com"),
@@ -179,17 +265,31 @@ describe("email sign-in attempt limit", () => {
     expect(handle).toHaveBeenCalledOnce();
   });
 
-  it("requesting a new code clears a lock but not an in-progress count", async () => {
+  it("a new code request always deletes older codes", async () => {
     mocks.store.set(KEY, 2);
-    await clearEmailSignInLock("user@example.com");
-    expect(mocks.store.get(KEY)).toBe(2);
-    expect(mocks.deleteMany).not.toHaveBeenCalled();
-
-    mocks.store.set(KEY, MAX_EMAIL_SIGNIN_FAILURES + 3);
-    await clearEmailSignInLock(" USER@example.com");
-    expect(mocks.store.has(KEY)).toBe(false);
+    await prepareNewEmailSignInCode(" User@Example.com,other.com");
     expect(mocks.deleteMany).toHaveBeenCalledWith({
       where: { identifier: "user@example.com" },
     });
+    // An in-progress count is kept.
+    expect(mocks.store.get(KEY)).toBe(2);
+  });
+
+  it("a new code request clears a lock", async () => {
+    mocks.store.set(KEY, MAX_EMAIL_SIGNIN_FAILURES + 3);
+    await prepareNewEmailSignInCode("user@example.com");
+    expect(mocks.deleteMany).toHaveBeenCalledOnce();
+    expect(mocks.store.has(KEY)).toBe(false);
+  });
+
+  it("a new code request for an invalid address does nothing", async () => {
+    await prepareNewEmailSignInCode("not-an-email");
+    expect(mocks.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("a new code request still deletes older codes if Redis is down", async () => {
+    mocks.redis.get.mockRejectedValueOnce(new Error("down"));
+    await prepareNewEmailSignInCode("user@example.com");
+    expect(mocks.deleteMany).toHaveBeenCalledOnce();
   });
 });

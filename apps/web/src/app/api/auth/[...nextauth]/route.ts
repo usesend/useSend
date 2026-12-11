@@ -5,10 +5,10 @@ import { env } from "~/env";
 import { getRedis, redisKey } from "~/server/redis";
 import { logger } from "~/server/logger/log";
 import {
-  clearEmailSignInLock,
   handleEmailSignInCallback,
   isEmailCallbackRoute,
   isEmailSignInRoute,
+  prepareNewEmailSignInCode,
 } from "~/server/email-signin-attempts";
 
 const handler = NextAuth(authOptions);
@@ -84,36 +84,43 @@ function getClientIp(req: Request): string | null {
   return ip || null;
 }
 
+/** Per-IP limit on new code requests. Returns a 429 response when exceeded. */
+async function limitEmailSignInByIp(req: Request): Promise<Response | null> {
+  try {
+    const ip = getClientIp(req);
+    if (!ip) {
+      logger.warn("Auth email rate limit skipped: missing client IP");
+      return null;
+    }
+    const redis = getRedis();
+    const key = redisKey(`auth-rl:${ip}`);
+    const ttl = 60;
+    const count = await redis.incr(key);
+    if (count === 1) await redis.expire(key, ttl);
+    if (count > env.AUTH_EMAIL_RATE_LIMIT) {
+      logger.warn({ ip }, "Auth email rate limit exceeded");
+      return Response.json(
+        {
+          error: {
+            code: "RATE_LIMITED",
+            message: "Too many requests",
+          },
+        },
+        { status: 429 }
+      );
+    }
+  } catch (error) {
+    logger.error({ err: error }, "Auth email rate limit failed");
+  }
+  return null;
+}
+
 export async function POST(req: Request, ctx: any) {
   if (env.AUTH_EMAIL_RATE_LIMIT > 0) {
     const url = new URL(req.url);
     if (url.pathname.endsWith("/signin/email")) {
-      try {
-        const ip = getClientIp(req);
-        if (!ip) {
-          logger.warn("Auth email rate limit skipped: missing client IP");
-          return handler(req, ctx);
-        }
-        const redis = getRedis();
-        const key = redisKey(`auth-rl:${ip}`);
-        const ttl = 60;
-        const count = await redis.incr(key);
-        if (count === 1) await redis.expire(key, ttl);
-        if (count > env.AUTH_EMAIL_RATE_LIMIT) {
-          logger.warn({ ip }, "Auth email rate limit exceeded");
-          return Response.json(
-            {
-              error: {
-                code: "RATE_LIMITED",
-                message: "Too many requests",
-              },
-            },
-            { status: 429 }
-          );
-        }
-      } catch (error) {
-        logger.error({ err: error }, "Auth email rate limit failed");
-      }
+      const limited = await limitEmailSignInByIp(req);
+      if (limited) return limited;
     }
   }
 
@@ -123,7 +130,7 @@ export async function POST(req: Request, ctx: any) {
   }
   if (isEmailSignInRoute(nextauth)) {
     const email = await getRequestEmail(req);
-    if (email) await clearEmailSignInLock(email);
+    if (email) await prepareNewEmailSignInCode(email);
   }
   return handler(req, ctx);
 }
