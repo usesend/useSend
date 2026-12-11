@@ -8,6 +8,7 @@ const {
   mockCreateContactBook,
   mockUpdateContactBook,
   mockTransactionClient,
+  mockValidateApiKeyDomainAccess,
 } = vi.hoisted(() => ({
   mockGetTeamFromToken: vi.fn(),
   mockRedis: {
@@ -23,6 +24,7 @@ const {
   mockTransactionClient: {
     contactBook: {},
   },
+  mockValidateApiKeyDomainAccess: vi.fn(),
 }));
 
 vi.mock("~/server/public-api/auth", () => ({
@@ -41,6 +43,10 @@ vi.mock("~/server/db", () => ({
 vi.mock("~/server/service/contact-book-service", () => ({
   createContactBookUnlocked: mockCreateContactBook,
   updateContactBook: mockUpdateContactBook,
+}));
+
+vi.mock("~/server/service/domain-service", () => ({
+  validateApiKeyDomainAccess: mockValidateApiKeyDomainAccess,
 }));
 
 vi.mock("~/server/service/plan-limit-lock", () => ({
@@ -82,6 +88,7 @@ describe("POST /v1/contactBooks", () => {
     mockDb.$transaction.mockReset();
     mockCreateContactBook.mockReset();
     mockUpdateContactBook.mockReset();
+    mockValidateApiKeyDomainAccess.mockReset();
 
     mockGetTeamFromToken.mockResolvedValue({
       id: 1,
@@ -368,5 +375,142 @@ describe("POST /v1/contactBooks", () => {
         message: "doubleOptInFrom must use a verified domain",
       },
     });
+  });
+  it("does not check sender domain access for unrestricted API keys", async () => {
+    mockCreateContactBook.mockResolvedValue(buildContactBook({ id: "cb_5" }));
+    mockUpdateContactBook.mockResolvedValue(
+      buildContactBook({ id: "cb_5", doubleOptInFrom: "hello@other.example" }),
+    );
+
+    const app = getApp();
+    createContactBookRoute(app);
+
+    const response = await app.request("http://localhost/api/v1/contactBooks", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-key",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "Announcements",
+        doubleOptInFrom: "hello@other.example",
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockValidateApiKeyDomainAccess).not.toHaveBeenCalled();
+  });
+
+  it("allows a domain-restricted API key to use a sender on its domain", async () => {
+    mockGetTeamFromToken.mockResolvedValue({
+      id: 1,
+      apiRateLimit: 20,
+      apiKeyId: 11,
+      apiKey: { domainId: 5 },
+    });
+    mockValidateApiKeyDomainAccess.mockResolvedValue({
+      id: 5,
+      name: "example.com",
+    });
+    mockCreateContactBook.mockResolvedValue(buildContactBook({ id: "cb_6" }));
+    mockUpdateContactBook.mockResolvedValue(
+      buildContactBook({ id: "cb_6", doubleOptInFrom: "hello@example.com" }),
+    );
+
+    const app = getApp();
+    createContactBookRoute(app);
+
+    const response = await app.request("http://localhost/api/v1/contactBooks", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-key",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "Announcements",
+        doubleOptInFrom: " hello@example.com ",
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockValidateApiKeyDomainAccess).toHaveBeenCalledWith(
+      "hello@example.com",
+      1,
+      { domainId: 5 },
+    );
+    expect(mockCreateContactBook).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a domain-restricted API key using a sender on another domain", async () => {
+    mockGetTeamFromToken.mockResolvedValue({
+      id: 1,
+      apiRateLimit: 20,
+      apiKeyId: 11,
+      apiKey: { domainId: 5 },
+    });
+    mockValidateApiKeyDomainAccess.mockRejectedValue(
+      new UnsendApiError({
+        code: "FORBIDDEN",
+        message: "API key does not have access to domain: other.example",
+      }),
+    );
+
+    const app = getApp();
+    createContactBookRoute(app);
+
+    const response = await app.request("http://localhost/api/v1/contactBooks", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-key",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "Announcements",
+        doubleOptInEnabled: true,
+        doubleOptInFrom: "hello@other.example",
+      }),
+    });
+
+    expect(response.status).toBe(403);
+    expect(mockDb.$transaction).not.toHaveBeenCalled();
+    expect(mockCreateContactBook).not.toHaveBeenCalled();
+    expect(mockUpdateContactBook).not.toHaveBeenCalled();
+
+    const body = await response.json();
+    expect(body).toMatchObject({
+      error: {
+        code: "FORBIDDEN",
+        message: "API key does not have access to domain: other.example",
+      },
+    });
+  });
+
+  it("skips the sender check for a domain-restricted key clearing the sender", async () => {
+    mockGetTeamFromToken.mockResolvedValue({
+      id: 1,
+      apiRateLimit: 20,
+      apiKeyId: 11,
+      apiKey: { domainId: 5 },
+    });
+    mockCreateContactBook.mockResolvedValue(buildContactBook({ id: "cb_7" }));
+    mockUpdateContactBook.mockResolvedValue(buildContactBook({ id: "cb_7" }));
+
+    const app = getApp();
+    createContactBookRoute(app);
+
+    const response = await app.request("http://localhost/api/v1/contactBooks", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-key",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "Announcements",
+        doubleOptInFrom: null,
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockValidateApiKeyDomainAccess).not.toHaveBeenCalled();
   });
 });

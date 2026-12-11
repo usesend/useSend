@@ -1,5 +1,6 @@
 import { db } from "~/server/db";
 import { UnsendApiError } from "~/server/public-api/api-error";
+import { validateApiKeyDomainAccess } from "~/server/service/domain-service";
 
 type ScopedTeam = {
   id: number;
@@ -41,4 +42,20 @@ export function assertApiKeyCanCreateDomains(team: ScopedTeam) {
       message: "API key is restricted to a single domain and cannot create domains",
     });
   }
+}
+
+/**
+ * A domain-restricted key may only set a sender address on its own domain,
+ * the same rule the email and campaign routes apply to `from`.
+ */
+export async function assertApiKeyCanUseFromAddress(
+  team: ScopedTeam,
+  from: string | null | undefined,
+) {
+  const normalizedFrom = from?.trim();
+  if (!team.apiKey.domainId || !normalizedFrom) {
+    return;
+  }
+
+  await validateApiKeyDomainAccess(normalizedFrom, team.id, team.apiKey);
 }

@@ -1,21 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UnsendApiError } from "~/server/public-api/api-error";
 
-const { mockGetTeamFromToken, mockRedis, mockDb, mockUpdateContactBook } =
-  vi.hoisted(() => ({
-    mockGetTeamFromToken: vi.fn(),
-    mockRedis: {
-      incr: vi.fn(),
-      expire: vi.fn(),
-      ttl: vi.fn(),
+const {
+  mockGetTeamFromToken,
+  mockRedis,
+  mockDb,
+  mockUpdateContactBook,
+  mockValidateApiKeyDomainAccess,
+} = vi.hoisted(() => ({
+  mockGetTeamFromToken: vi.fn(),
+  mockRedis: {
+    incr: vi.fn(),
+    expire: vi.fn(),
+    ttl: vi.fn(),
+  },
+  mockDb: {
+    contactBook: {
+      findUnique: vi.fn(),
     },
-    mockDb: {
-      contactBook: {
-        findUnique: vi.fn(),
-      },
-    },
-    mockUpdateContactBook: vi.fn(),
-  }));
+  },
+  mockUpdateContactBook: vi.fn(),
+  mockValidateApiKeyDomainAccess: vi.fn(),
+}));
 
 vi.mock("~/server/public-api/auth", () => ({
   getTeamFromToken: mockGetTeamFromToken,
@@ -32,6 +38,10 @@ vi.mock("~/server/db", () => ({
 
 vi.mock("~/server/service/contact-book-service", () => ({
   updateContactBook: mockUpdateContactBook,
+}));
+
+vi.mock("~/server/service/domain-service", () => ({
+  validateApiKeyDomainAccess: mockValidateApiKeyDomainAccess,
 }));
 
 vi.mock("~/utils/common", () => ({
@@ -66,6 +76,7 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
     mockRedis.ttl.mockReset();
     mockDb.contactBook.findUnique.mockReset();
     mockUpdateContactBook.mockReset();
+    mockValidateApiKeyDomainAccess.mockReset();
 
     mockGetTeamFromToken.mockResolvedValue({
       id: 1,
@@ -288,5 +299,108 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
           "Double opt-in email content must include the {{doubleOptInUrl}} placeholder",
       },
     });
+  });
+  it("rejects a domain-restricted API key setting a sender on another domain", async () => {
+    mockGetTeamFromToken.mockResolvedValue({
+      id: 1,
+      apiRateLimit: 20,
+      apiKeyId: 11,
+      apiKey: { domainId: 5 },
+    });
+    mockValidateApiKeyDomainAccess.mockRejectedValue(
+      new UnsendApiError({
+        code: "FORBIDDEN",
+        message: "API key does not have access to domain: other.example",
+      }),
+    );
+
+    const app = getApp();
+    updateContactBookRoute(app);
+
+    const response = await app.request(
+      "http://localhost/api/v1/contactBooks/cb_1",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: "Bearer test-key",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          doubleOptInFrom: "hello@other.example",
+        }),
+      },
+    );
+
+    expect(response.status).toBe(403);
+    expect(mockValidateApiKeyDomainAccess).toHaveBeenCalledWith(
+      "hello@other.example",
+      1,
+      { domainId: 5 },
+    );
+    expect(mockUpdateContactBook).not.toHaveBeenCalled();
+  });
+
+  it("allows a domain-restricted API key to set a sender on its domain", async () => {
+    mockGetTeamFromToken.mockResolvedValue({
+      id: 1,
+      apiRateLimit: 20,
+      apiKeyId: 11,
+      apiKey: { domainId: 5 },
+    });
+    mockValidateApiKeyDomainAccess.mockResolvedValue({
+      id: 5,
+      name: "example.com",
+    });
+    mockUpdateContactBook.mockResolvedValue(
+      buildContactBook({ doubleOptInFrom: "hello@example.com" }),
+    );
+
+    const app = getApp();
+    updateContactBookRoute(app);
+
+    const response = await app.request(
+      "http://localhost/api/v1/contactBooks/cb_1",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: "Bearer test-key",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          doubleOptInFrom: "hello@example.com",
+        }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockUpdateContactBook).toHaveBeenCalledWith("cb_1", {
+      doubleOptInFrom: "hello@example.com",
+    });
+  });
+
+  it("does not check sender domain access for unrestricted API keys", async () => {
+    mockUpdateContactBook.mockResolvedValue(
+      buildContactBook({ doubleOptInFrom: "hello@other.example" }),
+    );
+
+    const app = getApp();
+    updateContactBookRoute(app);
+
+    const response = await app.request(
+      "http://localhost/api/v1/contactBooks/cb_1",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: "Bearer test-key",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          doubleOptInFrom: "hello@other.example",
+        }),
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockValidateApiKeyDomainAccess).not.toHaveBeenCalled();
   });
 });

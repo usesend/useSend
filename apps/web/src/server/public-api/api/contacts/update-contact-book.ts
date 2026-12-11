@@ -1,5 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { ContactBookSchema } from "~/lib/zod/contact-book-schema";
+import { assertApiKeyCanUseFromAddress } from "~/server/public-api/api-key-scope";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { updateContactBook as updateContactBookService } from "~/server/service/contact-book-service";
 import { getContactBook } from "../../api-utils";
@@ -75,6 +76,7 @@ function updateContactBook(app: PublicAPIApp) {
     const body = c.req.valid("json");
 
     await getContactBook(c, team.id);
+    await assertApiKeyCanUseFromAddress(team, body.doubleOptInFrom);
 
     const updated = await updateContactBookService(contactBookId, body);
 
