@@ -8,22 +8,34 @@ const {
   mockUpdateContactBook,
   mockValidateApiKeyDomainAccess,
   mockGetDoubleOptInFallbackFrom,
-} = vi.hoisted(() => ({
-  mockGetTeamFromToken: vi.fn(),
-  mockRedis: {
-    incr: vi.fn(),
-    expire: vi.fn(),
-    ttl: vi.fn(),
-  },
-  mockDb: {
+  mockTx,
+} = vi.hoisted(() => {
+  const mockTx = {
+    $queryRaw: vi.fn(),
     contactBook: {
       findUnique: vi.fn(),
     },
-  },
-  mockUpdateContactBook: vi.fn(),
-  mockValidateApiKeyDomainAccess: vi.fn(),
-  mockGetDoubleOptInFallbackFrom: vi.fn(),
-}));
+  };
+
+  return {
+    mockGetTeamFromToken: vi.fn(),
+    mockRedis: {
+      incr: vi.fn(),
+      expire: vi.fn(),
+      ttl: vi.fn(),
+    },
+    mockDb: {
+      contactBook: {
+        findUnique: vi.fn(),
+      },
+      $transaction: vi.fn(),
+    },
+    mockUpdateContactBook: vi.fn(),
+    mockValidateApiKeyDomainAccess: vi.fn(),
+    mockGetDoubleOptInFallbackFrom: vi.fn(),
+    mockTx,
+  };
+});
 
 vi.mock("~/server/public-api/auth", () => ({
   getTeamFromToken: mockGetTeamFromToken,
@@ -84,6 +96,18 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
     mockUpdateContactBook.mockReset();
     mockValidateApiKeyDomainAccess.mockReset();
     mockGetDoubleOptInFallbackFrom.mockReset();
+    mockDb.$transaction.mockReset();
+    mockTx.$queryRaw.mockReset();
+    mockTx.contactBook.findUnique.mockReset();
+
+    mockDb.$transaction.mockImplementation(async (callback: any) =>
+      callback(mockTx),
+    );
+    mockTx.$queryRaw.mockResolvedValue([{ id: "cb_1" }]);
+    mockTx.contactBook.findUnique.mockResolvedValue({
+      doubleOptInEnabled: false,
+      doubleOptInFrom: null,
+    });
 
     mockGetTeamFromToken.mockResolvedValue({
       id: 1,
@@ -130,9 +154,13 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
     expect(mockDb.contactBook.findUnique).toHaveBeenCalledWith({
       where: { id: "cb_1", teamId: 1 },
     });
-    expect(mockUpdateContactBook).toHaveBeenCalledWith("cb_1", {
-      name: "Leads",
-    });
+    expect(mockUpdateContactBook).toHaveBeenCalledWith(
+      "cb_1",
+      {
+        name: "Leads",
+      },
+      mockTx,
+    );
 
     const body = await response.json();
     expect(body).toMatchObject({
@@ -173,12 +201,16 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockUpdateContactBook).toHaveBeenCalledWith("cb_1", {
-      doubleOptInEnabled: false,
-      doubleOptInFrom: "Marketing <hello@example.com>",
-      doubleOptInSubject: "Confirm your subscription",
-      doubleOptInContent: '{"type":"doc","content":[]}',
-    });
+    expect(mockUpdateContactBook).toHaveBeenCalledWith(
+      "cb_1",
+      {
+        doubleOptInEnabled: false,
+        doubleOptInFrom: "Marketing <hello@example.com>",
+        doubleOptInSubject: "Confirm your subscription",
+        doubleOptInContent: '{"type":"doc","content":[]}',
+      },
+      mockTx,
+    );
   });
 
   it("allows empty JSON body and forwards no-op update", async () => {
@@ -200,7 +232,7 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockUpdateContactBook).toHaveBeenCalledWith("cb_1", {});
+    expect(mockUpdateContactBook).toHaveBeenCalledWith("cb_1", {}, mockTx);
   });
 
   it("returns NOT_FOUND when contact book is outside team scope", async () => {
@@ -380,9 +412,13 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockUpdateContactBook).toHaveBeenCalledWith("cb_1", {
-      doubleOptInFrom: "hello@example.com",
-    });
+    expect(mockUpdateContactBook).toHaveBeenCalledWith(
+      "cb_1",
+      {
+        doubleOptInFrom: "hello@example.com",
+      },
+      mockTx,
+    );
   });
 
   it("does not check sender domain access for unrestricted API keys", async () => {
@@ -434,6 +470,10 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
       mockDb.contactBook.findUnique.mockResolvedValue(
         buildContactBook({ doubleOptInEnabled, doubleOptInFrom }),
       );
+      mockTx.contactBook.findUnique.mockResolvedValue({
+        doubleOptInEnabled,
+        doubleOptInFrom,
+      });
     }
 
     async function patchBook(body: Record<string, unknown>) {
@@ -502,9 +542,13 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
       const response = await patchBook({ doubleOptInEnabled: true });
 
       expect(response.status).toBe(200);
-      expect(mockUpdateContactBook).toHaveBeenCalledWith("cb_1", {
-        doubleOptInEnabled: true,
-      });
+      expect(mockUpdateContactBook).toHaveBeenCalledWith(
+        "cb_1",
+        {
+          doubleOptInEnabled: true,
+        },
+        mockTx,
+      );
     });
 
     it("does not check updates that leave double opt-in alone", async () => {
@@ -531,6 +575,41 @@ describe("PATCH /v1/contactBooks/{contactBookId}", () => {
       expect(response.status).toBe(200);
       expect(mockGetDoubleOptInFallbackFrom).not.toHaveBeenCalled();
       expect(mockValidateApiKeyDomainAccess).not.toHaveBeenCalled();
+    });
+    it("checks the settings read under the row lock, not the earlier read", async () => {
+      // The book changed between the initial lookup and the locked read.
+      mockDb.contactBook.findUnique.mockResolvedValue(
+        buildContactBook({
+          doubleOptInEnabled: true,
+          doubleOptInFrom: "hello@example.com",
+        }),
+      );
+      mockTx.contactBook.findUnique.mockResolvedValue({
+        doubleOptInEnabled: false,
+        doubleOptInFrom: null,
+      });
+
+      const response = await patchBook({ doubleOptInEnabled: true });
+
+      expect(response.status).toBe(403);
+      expect(mockTx.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(mockTx.$queryRaw.mock.calls[0]?.[0].join("")).toContain(
+        "FOR UPDATE",
+      );
+      expect(mockTx.$queryRaw.mock.calls[0]?.slice(1)).toEqual(["cb_1"]);
+      expect(mockTx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockTx.contactBook.findUnique.mock.invocationCallOrder[0]!,
+      );
+      expect(mockTx.contactBook.findUnique).toHaveBeenCalledWith({
+        where: { id: "cb_1", teamId: 1 },
+        select: { doubleOptInEnabled: true, doubleOptInFrom: true },
+      });
+      expect(mockValidateApiKeyDomainAccess).toHaveBeenCalledWith(
+        "hello@other.example",
+        1,
+        { domainId: 5 },
+      );
+      expect(mockUpdateContactBook).not.toHaveBeenCalled();
     });
   });
 });
