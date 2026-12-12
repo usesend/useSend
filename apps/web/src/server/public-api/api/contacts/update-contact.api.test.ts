@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getApp } from "~/server/public-api/hono";
+import updateContactInfo from "~/server/public-api/api/contacts/update-contact";
 
 const { mockGetTeamFromToken, mockRedis, mockDb, mockUpdateContact } =
   vi.hoisted(() => ({
@@ -36,9 +38,6 @@ vi.mock("~/utils/common", () => ({
 vi.mock("~/server/service/contact-service", () => ({
   updateContactInContactBook: mockUpdateContact,
 }));
-
-import { getApp } from "~/server/public-api/hono";
-import updateContactInfo from "~/server/public-api/api/contacts/update-contact";
 
 describe("PATCH /v1/contactBooks/{contactBookId}/contacts/{contactId}", () => {
   beforeEach(() => {

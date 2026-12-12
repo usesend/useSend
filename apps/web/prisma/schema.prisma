@@ -402,7 +402,7 @@ model Contact {
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
   /// Set only when a pending contact clicks the double opt-in confirmation link.
-  /// Serves as documented consent (e.g. GDPR); never set via API or dashboard.
+  /// Cleared if the contact's email address changes.
   doubleOptInConfirmedAt DateTime?
 
   contactBook ContactBook @relation(fields: [contactBookId], references: [id], onDelete: Cascade)

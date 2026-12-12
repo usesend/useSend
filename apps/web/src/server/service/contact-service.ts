@@ -7,11 +7,11 @@ import {
   mergeContactProperties,
   normalizeContactProperties,
 } from "~/lib/contact-properties";
-import { db } from "../db";
-import { ContactQueueService } from "./contact-queue-service";
-import { WebhookService } from "./webhook-service";
-import { logger } from "../logger/log";
-import { sendDoubleOptInConfirmationEmail } from "./double-opt-in-service";
+import { db } from "~/server/db";
+import { ContactQueueService } from "~/server/service/contact-queue-service";
+import { WebhookService } from "~/server/service/webhook-service";
+import { logger } from "~/server/logger/log";
+import { sendDoubleOptInConfirmationEmail } from "~/server/service/double-opt-in-service";
 
 export type ContactInput = {
   email: string;
@@ -206,9 +206,13 @@ export async function updateContactInContactBook(
   const updatedContact = await db.contact.update({
     where: {
       id: contactId,
+      email: existingContact.email,
     },
     data: {
       ...contact,
+      ...(contact.email !== undefined && contact.email !== existingContact.email
+        ? { doubleOptInConfirmedAt: null }
+        : {}),
       ...(mergedProperties !== undefined
         ? { properties: mergedProperties as Prisma.InputJsonObject }
         : {}),

@@ -1,14 +1,14 @@
 import { DomainStatus } from "@prisma/client";
-import { createHash, timingSafeEqual } from "crypto";
+import { createHash, createHmac, timingSafeEqual } from "crypto";
 import { EmailRenderer } from "@usesend/email-editor/src/renderer";
 import { env } from "~/env";
 import {
   DEFAULT_DOUBLE_OPT_IN_CONTENT,
   DEFAULT_DOUBLE_OPT_IN_SUBJECT,
 } from "~/lib/constants/double-opt-in";
-import { db } from "../db";
-import { logger } from "../logger/log";
-import { sendEmail } from "./email-service";
+import { db } from "~/server/db";
+import { logger } from "~/server/logger/log";
+import { sendEmail } from "~/server/service/email-service";
 import {
   type DomainDbClient,
   validateDomainFromEmail,
@@ -16,10 +16,16 @@ import {
 
 const DOUBLE_OPT_IN_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 
-function createDoubleOptInHash(contactId: string, expiresAt: number) {
-  return createHash("sha256")
-    .update(`${contactId}-${expiresAt}-${env.NEXTAUTH_SECRET}`)
+function createDoubleOptInHash(
+  contactId: string,
+  expiresAt: number,
+  email: string,
+) {
+  if (!env.NEXTAUTH_SECRET) throw new Error("Missing signing secret");
+  const signature = createHmac("sha256", env.NEXTAUTH_SECRET)
+    .update(JSON.stringify(["double-opt-in", contactId, expiresAt, email]))
     .digest("hex");
+  return `v2.${signature}`;
 }
 
 function replaceTemplateTokens(
@@ -37,9 +43,9 @@ function replaceTemplateTokens(
   }, value);
 }
 
-function createDoubleOptInConfirmationUrl(contactId: string) {
+function createDoubleOptInConfirmationUrl(contactId: string, email: string) {
   const expiresAt = Date.now() + DOUBLE_OPT_IN_EXPIRY_MS;
-  const hash = createDoubleOptInHash(contactId, expiresAt);
+  const hash = createDoubleOptInHash(contactId, expiresAt, email);
   const searchParams = new URLSearchParams({
     contactId,
     expiresAt: String(expiresAt),
@@ -128,7 +134,10 @@ export async function sendDoubleOptInConfirmationEmail({
     from = configuredFrom;
   }
 
-  const confirmationUrl = createDoubleOptInConfirmationUrl(contact.id);
+  const confirmationUrl = createDoubleOptInConfirmationUrl(
+    contact.id,
+    contact.email,
+  );
 
   const variableValues: Record<string, string> = {
     email: contact.email,
@@ -199,7 +208,26 @@ export async function confirmDoubleOptInSubscription({
     throw new Error("Confirmation link has expired");
   }
 
-  const expectedHash = createDoubleOptInHash(contactId, expiresAtTimestamp);
+  if (!/^(?:v2\.)?[a-f0-9]{64}$/.test(hash)) {
+    throw new Error("Invalid confirmation link");
+  }
+
+  const existingContact = await db.contact.findUnique({
+    where: { id: contactId },
+  });
+  if (!existingContact) throw new Error("Invalid confirmation link");
+
+  // Legacy links live for seven days and were signed without the email address.
+  const legacy = !hash.startsWith("v2.");
+  const expectedHash = legacy
+    ? createHash("sha256")
+        .update(`${contactId}-${expiresAtTimestamp}-${env.NEXTAUTH_SECRET}`)
+        .digest("hex")
+    : createDoubleOptInHash(
+        contactId,
+        expiresAtTimestamp,
+        existingContact.email,
+      );
   const providedHashBuffer = Buffer.from(hash, "utf-8");
   const expectedHashBuffer = Buffer.from(expectedHash, "utf-8");
   if (
@@ -209,24 +237,35 @@ export async function confirmDoubleOptInSubscription({
     throw new Error("Invalid confirmation link");
   }
 
-  const existingContact = await db.contact.findUnique({
-    where: { id: contactId },
-  });
-
-  if (!existingContact) {
-    throw new Error("Contact not found");
-  }
-
   if (existingContact.subscribed || existingContact.unsubscribeReason != null) {
     return existingContact;
   }
 
-  return db.contact.update({
-    where: { id: contactId },
+  // An edited contact's legacy link cannot prove which address received it.
+  const sentAt = expiresAtTimestamp - DOUBLE_OPT_IN_EXPIRY_MS;
+  if (legacy && existingContact.updatedAt.getTime() > sentAt) {
+    throw new Error("Invalid confirmation link");
+  }
+
+  // Recheck the pending state and address at write time so only the first
+  // confirmation wins, even if another tab or a dashboard edit raced us.
+  const [confirmed] = await db.contact.updateManyAndReturn({
+    where: {
+      id: contactId,
+      email: existingContact.email,
+      subscribed: false,
+      unsubscribeReason: null,
+    },
     data: {
       subscribed: true,
-      unsubscribeReason: null,
       doubleOptInConfirmedAt: new Date(),
     },
   });
+  if (confirmed) return confirmed;
+
+  const current = await db.contact.findUnique({ where: { id: contactId } });
+  if (current?.email !== existingContact.email) {
+    throw new Error("Invalid confirmation link");
+  }
+  return current;
 }

@@ -771,10 +771,11 @@ export interface paths {
                             createdAt: string;
                             updatedAt: string;
                             /**
-                             * @description When the contact confirmed its subscription via the double opt-in link. Null if it never did (e.g. subscribed via API or before double opt-in was enabled).
+                             * Format: date-time
+                             * @description When this email address was confirmed via double opt-in. Null if no timestamp was recorded, including confirmations before tracking began.
                              * @example 2026-02-08T10:15:00.000Z
                              */
-                            doubleOptInConfirmedAt: string | null;
+                            doubleOptInConfirmedAt?: string | null;
                         }[];
                     };
                 };
@@ -862,10 +863,11 @@ export interface paths {
                             createdAt: string;
                             updatedAt: string;
                             /**
-                             * @description When the contact confirmed its subscription via the double opt-in link. Null if it never did (e.g. subscribed via API or before double opt-in was enabled).
+                             * Format: date-time
+                             * @description When this email address was confirmed via double opt-in. Null if no timestamp was recorded, including confirmations before tracking began.
                              * @example 2026-02-08T10:15:00.000Z
                              */
-                            doubleOptInConfirmedAt: string | null;
+                            doubleOptInConfirmedAt?: string | null;
                         };
                     };
                 };

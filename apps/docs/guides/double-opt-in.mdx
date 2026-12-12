@@ -89,17 +89,21 @@ When double opt-in is enabled, contacts have three possible statuses:
   only receive the double opt-in confirmation email.
 </Warning>
 
-## Proof of consent
+## Confirmation records
 
-When a pending contact clicks the confirmation link, useSend stores the time of
-the confirmation in `doubleOptInConfirmedAt`. Unlike `updatedAt`, it is not
-changed by later edits to the contact, so you can use it to document that the
-subscriber confirmed their subscription (for example under GDPR).
+When a pending contact confirms their subscription through the email link,
+useSend records the time in `doubleOptInConfirmedAt`. Repeated confirmations
+and edits to names or properties leave that timestamp intact. Changing the
+email address clears it because the confirmation belongs to the old address.
 
-`doubleOptInConfirmedAt` is only set by the confirmation link. It stays `null`
-for contacts that were subscribed directly via the API, dashboard or CSV
-import, which lets you tell confirmed subscribers apart from contacts added
-without double opt-in.
+`null` means no confirmation time was recorded. This includes contacts who
+confirmed before useSend started recording timestamps. Subscribing a contact
+via the API, dashboard or CSV import doesn't set this field. Check `subscribed`
+separately for the contact's current subscription status.
+
+If a pending contact was edited after receiving a link issued before timestamp
+tracking began, resend the confirmation email. Those older links can't verify
+whether the address changed.
 
 You can read it from the contact endpoints:
 
@@ -113,8 +117,7 @@ curl https://app.usesend.com/api/v1/contactBooks/{contactBookId}/contacts/{conta
   "id": "cuiwqdj74rygf74",
   "email": "alice@example.com",
   "subscribed": true,
-  "doubleOptInConfirmedAt": "2026-02-08T10:15:00.000Z",
-  ...
+  "doubleOptInConfirmedAt": "2026-02-08T10:15:00.000Z"
 }
 ```
 
