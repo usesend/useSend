@@ -3,11 +3,16 @@ import {
   DEFAULT_DOUBLE_OPT_IN_CONTENT,
   DEFAULT_DOUBLE_OPT_IN_SUBJECT,
   hasDoubleOptInUrlPlaceholder,
+  NEW_CONTACT_BOOK_DOUBLE_OPT_IN_DEFAULTS,
 } from "~/lib/constants/double-opt-in";
 import { db } from "../db";
 import { UnsendApiError } from "../public-api/api-error";
-import { validateDomainFromEmail } from "./domain-service";
+import {
+  type DomainDbClient,
+  validateDomainFromEmail,
+} from "~/server/service/domain-service";
 import { LimitService } from "./limit-service";
+import { withPlanLimitLock } from "./plan-limit-lock";
 import {
   normalizeContactBookVariables,
   validateContactBookVariables,
@@ -45,6 +50,24 @@ export async function createContactBook(
   teamId: number,
   name: string,
   variables?: string[],
+) {
+  // Always the global client: the lock must cover the commit, which a
+  // caller-supplied transaction would outlive.
+  return withPlanLimitLock(teamId, "contactBook", () =>
+    createContactBookUnlocked(teamId, name, variables, db),
+  );
+}
+
+/**
+ * Creates a contact book without taking the plan-limit lock. Only for callers
+ * that create it inside their own transaction: they must hold
+ * `withPlanLimitLock(teamId, "contactBook", ...)` around the whole transaction,
+ * so the lock lasts until the insert is committed.
+ */
+export async function createContactBookUnlocked(
+  teamId: number,
+  name: string,
+  variables?: string[],
   client: ContactBookDbClient = db,
 ) {
   const { isLimitReached, reason } =
@@ -74,9 +97,7 @@ export async function createContactBook(
       teamId,
       properties: {},
       variables: normalizedVariables,
-      doubleOptInEnabled: true,
-      doubleOptInSubject: DEFAULT_DOUBLE_OPT_IN_SUBJECT,
-      doubleOptInContent: DEFAULT_DOUBLE_OPT_IN_CONTENT,
+      ...NEW_CONTACT_BOOK_DOUBLE_OPT_IN_DEFAULTS,
     },
   });
 
@@ -122,7 +143,7 @@ export async function updateContactBook(
     doubleOptInSubject?: string;
     doubleOptInContent?: string;
   },
-  client: ContactBookDbClient = db,
+  client: ContactBookDbClient & DomainDbClient = db,
 ) {
   const restData = { ...data };
   delete restData.variables;
@@ -177,7 +198,7 @@ export async function updateContactBook(
         });
       }
 
-      await validateDomainFromEmail(normalizedFrom, contactBook.teamId);
+      await validateDomainFromEmail(normalizedFrom, contactBook.teamId, client);
       updateData.doubleOptInFrom = normalizedFrom;
     }
   }
