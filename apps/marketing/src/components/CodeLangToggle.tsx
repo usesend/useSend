@@ -1,13 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type Dispatch } from "react";
 import Image from "next/image";
 import { Button } from "@usesend/ui/src/button";
 
-type LangItem = {
+export type LangItem = {
   key: string;
   label: string;
-  kind: "ts" | "py" | string; // used for icon selection
 };
 
 export function LangToggle({
@@ -17,10 +16,10 @@ export function LangToggle({
 }: {
   languages: LangItem[];
   active: string;
-  onActiveChange: (key: string) => void;
+  onActiveChange: Dispatch<string>;
 }) {
   return (
-    <div className="flex items-center gap-2 justify-center">
+    <div className="flex flex-wrap items-center gap-2 justify-center">
       {languages.map((l) => (
         <Button
           key={l.key}
@@ -33,10 +32,11 @@ export function LangToggle({
               : "border-input")
           }
           aria-pressed={active === l.key}
+          aria-label={l.label}
           onClick={() => onActiveChange(l.key)}
         >
           <span className="inline-flex items-center">
-            <LangIcon kind={l.kind} className="h-4 w-4 mr-1" /> {l.label}
+            <LangIcon kind={l.key} className="h-4 w-4 mr-1" /> {l.label}
           </span>
         </Button>
       ))}

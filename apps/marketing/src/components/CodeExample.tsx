@@ -41,7 +41,7 @@ import (
 func main() {
     url := "https://app.usesend.com/api/v1/emails"
 
-    payload := strings.NewReader("{\n     \\\"to\\\": \\\"hello@acme.com\\\",\n     \\\"from\\\": \\\"hello@company.com\\\",\n     \\\"subject\\\": \\\"useSend email\\\",\n     \\\"html\\\": \\\"<p>useSend is the best open source product to send emails</p>\\\",\n     \\\"text\\\": \\\"useSend is the best open source product to send emails\\\"\n    }")
+    payload := strings.NewReader("{\n     \\"to\\": \\"hello@acme.com\\",\n     \\"from\\": \\"hello@company.com\\",\n     \\"subject\\": \\"useSend email\\",\n     \\"html\\": \\"<p>useSend is the best open source product to send emails</p>\\",\n     \\"text\\": \\"useSend is the best open source product to send emails\\"\n    }")
 
     req, _ := http.NewRequest("POST", url, payload)
     req.Header.Add("Content-Type", "application/json")
@@ -82,50 +82,33 @@ if ($response === false) {
 }
 curl_close($ch);`;
 
-export async function CodeExample() {
+export function CodeExample() {
   const languages = [
     {
       key: "ts",
       label: "TypeScript",
-      kind: "ts",
       shiki: "typescript" as const,
       code: TS_CODE,
     },
     {
       key: "py",
       label: "Python",
-      kind: "py",
       shiki: "python" as const,
       code: PY_CODE,
     },
     {
       key: "go",
       label: "Go",
-      kind: "go",
       shiki: "go" as const,
       code: GO_CODE,
     },
     {
       key: "php",
       label: "PHP",
-      kind: "php",
       shiki: "php" as const,
       code: PHP_CODE,
     },
   ];
-
-  const panels = Object.fromEntries(
-    await Promise.all(
-      languages.map(async (l) => [
-        l.key,
-        <CodeBlockWithCopy key={l.key} code={l.code}>
-          <CodeBlock lang={l.shiki as any} className="p-4 rounded-[10px]">
-            {l.code}
-          </CodeBlock>
-        </CodeBlockWithCopy>,
-      ])
-    )
-  );
 
   return (
     <section className="py-16 sm:py-20">
@@ -142,12 +125,20 @@ export async function CodeExample() {
 
         <div className="mt-8 overflow-hidden">
           <CodeExampleClient
-            languages={languages.map(({ key, label, kind }) => ({
+            languages={languages.map(({ key, label, code, shiki }) => ({
               key,
               label,
-              kind,
+              panel: (
+                <CodeBlockWithCopy code={code}>
+                  <CodeBlock
+                    lang={shiki}
+                    className="overflow-x-auto p-4 rounded-[10px]"
+                  >
+                    {code}
+                  </CodeBlock>
+                </CodeBlockWithCopy>
+              ),
             }))}
-            panels={panels}
           />
         </div>
 
