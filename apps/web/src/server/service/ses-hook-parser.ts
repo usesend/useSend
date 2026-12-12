@@ -35,6 +35,7 @@ import { WebhookService } from "./webhook-service";
 import { checkSendingHealth } from "./sending-rules-service";
 import { isSpamTrapBounce } from "./sending-rules";
 import { claimOutcome, releaseOutcome } from "./ses-outcome-claims";
+import { scannerEngagementReason } from "~/server/utils/email-scanner-ips";
 
 export async function parseSesHook(data: SesEvent) {
   const mailStatus = getEmailStatus(data);
@@ -53,6 +54,22 @@ export async function parseSesHook(data: SesEvent) {
   });
 
   logger.info({ mailStatus }, "Parsing ses hook");
+
+  // Link scanners and Apple Mail Privacy Protection open and click every
+  // email. Don't record those: no status change, no counters, no webhook.
+  if (mailStatus === EmailStatus.OPENED || mailStatus === EmailStatus.CLICKED) {
+    const scannerReason = scannerEngagementReason(
+      mailStatus === EmailStatus.OPENED ? "open" : "click",
+      (mailStatus === EmailStatus.OPENED ? data.open : data.click) ?? {},
+    );
+    if (scannerReason) {
+      logger.info(
+        { mailStatus, reason: scannerReason },
+        "Skipped scanner/privacy-proxy engagement",
+      );
+      return true;
+    }
+  }
 
   let email = await db.email.findUnique({
     where: {
