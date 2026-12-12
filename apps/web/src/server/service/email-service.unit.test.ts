@@ -211,6 +211,70 @@ describe("email-service templates", () => {
     });
   });
 
+  describe("sendEmail without storing the body", () => {
+    it("queues the body with the job instead of storing it", async () => {
+      await sendEmail({
+        to: "user@example.com",
+        from: "hello@example.com",
+        subject: "Sign in",
+        text: "Your code: ABC123",
+        html: "<p>ABC123</p>",
+        teamId: 1,
+        storeBody: false,
+      });
+
+      const { data } = mockDb.email.create.mock.calls[0]![0];
+      expect(data.subject).toBe("Sign in");
+      expect(data.text).toBeUndefined();
+      expect(data.html).toBeUndefined();
+      expect(mockQueueEmail).toHaveBeenCalledWith(
+        "email_1",
+        1,
+        "us-east-1",
+        true,
+        undefined,
+        undefined,
+        { text: "Your code: ABC123", html: "<p>ABC123</p>" },
+      );
+    });
+
+    it("doesn't store the body of a suppressed email either", async () => {
+      mockCheckMultipleEmails.mockResolvedValue({ "user@example.com": true });
+
+      await sendEmail({
+        to: "user@example.com",
+        from: "hello@example.com",
+        subject: "Sign in",
+        text: "Your code: ABC123",
+        html: "<p>ABC123</p>",
+        teamId: 1,
+        storeBody: false,
+      });
+
+      const { data } = mockDb.email.create.mock.calls[0]![0];
+      expect(data.latestStatus).toBe("SUPPRESSED");
+      expect(data.text).toBeUndefined();
+      expect(data.html).toBeUndefined();
+      expect(mockQueueEmail).not.toHaveBeenCalled();
+    });
+
+    it("stores the body by default", async () => {
+      await sendEmail({
+        to: "user@example.com",
+        from: "hello@example.com",
+        subject: "Hi",
+        text: "Hi",
+        html: "<p>Hi</p>",
+        teamId: 1,
+      });
+
+      expect(mockDb.email.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ text: "Hi", html: "<p>Hi</p>" }),
+      });
+      expect(mockQueueEmail.mock.calls[0]![6]).toBeUndefined();
+    });
+  });
+
   describe("sendBulkEmails", () => {
     it("renders each email with its own team template", async () => {
       await sendBulkEmails([
