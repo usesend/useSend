@@ -6,6 +6,9 @@ import {
   protectedProcedure,
   domainProcedure,
 } from "~/server/api/trpc";
+import { TRPCError } from "@trpc/server";
+import { DomainStatus } from "@prisma/client";
+import { env } from "~/env";
 import { db } from "~/server/db";
 import {
   createDomain,
@@ -14,6 +17,11 @@ import {
   getDomains,
   updateDomain,
 } from "~/server/service/domain-service";
+import {
+  createDodomainSession,
+  DodomainError,
+  isDodomainConfigured,
+} from "~/server/service/dodomain-service";
 import { sendEmail } from "~/server/service/email-service";
 import { SesSettingsService } from "~/server/service/ses-settings-service";
 import {
@@ -37,6 +45,42 @@ export const domainRouter = createTRPCRouter({
         ctx.team.sesTenantId ?? undefined
       );
     }),
+
+  dodomainEnabled: protectedProcedure.query(() => isDodomainConfigured()),
+
+  createDodomainSession: domainProcedure.mutation(async ({ ctx }) => {
+    if (!isDodomainConfigured()) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "doDomain is not configured",
+      });
+    }
+
+    if (ctx.domain.status === DomainStatus.SUCCESS) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "This domain is already verified",
+      });
+    }
+
+    // On Vercel NEXTAUTH_URL is the bare VERCEL_URL host, without a scheme.
+    const origin = /^https?:\/\//i.test(env.NEXTAUTH_URL)
+      ? env.NEXTAUTH_URL
+      : `https://${env.NEXTAUTH_URL}`;
+    const baseUrl = origin.replace(/\/+$/, "");
+
+    try {
+      return await createDodomainSession(
+        ctx.domain,
+        `${baseUrl}/domains/${ctx.domain.id}?dodomain=returned`,
+      );
+    } catch (error) {
+      if (error instanceof DodomainError) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: error.message });
+      }
+      throw error;
+    }
+  }),
 
   startVerification: domainProcedure.mutation(async ({ ctx, input }) => {
     await ctx.db.domain.update({
