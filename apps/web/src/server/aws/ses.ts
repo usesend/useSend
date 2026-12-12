@@ -302,7 +302,10 @@ export async function sendRawEmail({
     logger.info({ messageId: response.MessageId }, "Email sent!");
     return response.MessageId;
   } catch (error) {
-    logger.error({ err: error }, "Failed to send email");
+    logger.error(
+      { errorName: error instanceof Error ? error.name : "UnknownError" },
+      "Failed to send email"
+    );
     // It's better to throw the original error or a new error with more context
     // throw new Error("Failed to send email");
     throw error;
@@ -364,19 +367,19 @@ export async function deleteFromSesSuppressionList(
       EmailAddress: email,
     });
     await sesClient.send(command);
-    logger.info({ email, region }, "Removed email from SES suppression list");
+    logger.info({ region }, "Removed email from SES suppression list");
     return true;
   } catch (error: any) {
     // NotFoundException means email wasn't in SES suppression list - that's fine
     if (error.name === "NotFoundException") {
       logger.debug(
-        { email, region },
+        { region },
         "Email not in SES suppression list (already removed or never added)"
       );
       return true;
     }
     logger.error(
-      { email, region, error: error.message },
+      { region, errorName: error.name },
       "Failed to remove email from SES suppression list"
     );
     return false;

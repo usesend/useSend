@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "crypto";
 import { UnsubscribeReason } from "@prisma/client";
+import { logger } from "~/server/logger/log";
 
 const { mockDb, mockTx, mockUpdateContactSubscription } = vi.hoisted(() => {
   const mockTx = {
@@ -450,6 +451,24 @@ describe("scheduleCampaign", () => {
     mockTx.campaign.update.mockResolvedValue({});
     mockTx.campaign.findUnique.mockResolvedValue({ guardStoppedAt: null });
     mockReviewHoldFor.mockResolvedValue(null);
+  });
+
+  it("logs only IDs and the error name for malformed campaign JSON", async () => {
+    mockDb.campaign.findUnique.mockResolvedValueOnce({
+      id: "campaign_1",
+      teamId: 7,
+      content: "private@example.com",
+    });
+
+    await expect(
+      scheduleCampaign({ campaignId: "campaign_1", teamId: 7 }),
+    ).rejects.toThrow("Failed to parse campaign content");
+    expect(vi.mocked(logger.error).mock.calls).toEqual([
+      [
+        { campaignId: "campaign_1", teamId: 7, errorName: "SyntaxError" },
+        "Failed to parse campaign content",
+      ],
+    ]);
   });
 
   it("won't schedule a campaign the Guard stopped", async () => {

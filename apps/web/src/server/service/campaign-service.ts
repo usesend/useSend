@@ -102,7 +102,14 @@ async function prepareCampaignHtml(
 
       return { campaign, html };
     } catch (error) {
-      logger.error({ err: error }, "Failed to parse campaign content");
+      logger.error(
+        {
+          campaignId: campaign.id,
+          teamId: campaign.teamId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        },
+        "Failed to parse campaign content",
+      );
       throw new Error("Failed to parse campaign content");
     }
   }
@@ -164,7 +171,14 @@ async function renderCampaignHtmlForContact({
         linkValues,
       });
     } catch (error) {
-      logger.error({ err: error }, "Failed to parse campaign content");
+      logger.error(
+        {
+          campaignId: campaign.id,
+          teamId: campaign.teamId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        },
+        "Failed to parse campaign content",
+      );
       throw new Error("Failed to parse campaign content");
     }
   }
@@ -219,7 +233,10 @@ export async function createCampaignFromApi({
     try {
       JSON.parse(content);
     } catch (error) {
-      logger.error({ err: error }, "Invalid campaign content JSON from API");
+      logger.error(
+        { teamId, errorName: error instanceof Error ? error.name : "UnknownError" },
+        "Invalid campaign content JSON from API",
+      );
       throw new UnsendApiError({
         code: "BAD_REQUEST",
         message: "Invalid content JSON",
@@ -1311,7 +1328,7 @@ async function processContactEmail(jobData: CampaignEmailJob) {
     // Create suppressed email record
     logger.info(
       {
-        contactEmail: contact.email,
+        contactId: contact.id,
         campaignId: emailConfig.campaignId,
         teamId: emailConfig.teamId,
       },
@@ -1362,8 +1379,8 @@ async function processContactEmail(jobData: CampaignEmailJob) {
   if (ccEmails.length > filteredCcEmails.length) {
     logger.info(
       {
-        originalCc: ccEmails,
-        filteredCc: filteredCcEmails,
+        originalCcCount: ccEmails.length,
+        suppressedCcCount: ccEmails.length - filteredCcEmails.length,
         campaignId: emailConfig.campaignId,
         teamId: emailConfig.teamId,
       },
@@ -1374,8 +1391,8 @@ async function processContactEmail(jobData: CampaignEmailJob) {
   if (bccEmails.length > filteredBccEmails.length) {
     logger.info(
       {
-        originalBcc: bccEmails,
-        filteredBcc: filteredBccEmails,
+        originalBccCount: bccEmails.length,
+        suppressedBccCount: bccEmails.length - filteredBccEmails.length,
         campaignId: emailConfig.campaignId,
         teamId: emailConfig.teamId,
       },
@@ -1623,7 +1640,11 @@ export class CampaignBatchService {
           });
         } catch (err) {
           logger.error(
-            { err, contactId: contact.id, campaignId },
+            {
+              errorName: err instanceof Error ? err.name : "UnknownError",
+              contactId: contact.id,
+              campaignId,
+            },
             "Failed to process contact; skipping to next",
           );
           try {
@@ -1643,7 +1664,12 @@ export class CampaignBatchService {
             });
           } catch (recordErr) {
             logger.error(
-              { err: recordErr, contactId: contact.id, campaignId },
+              {
+                errorName:
+                  recordErr instanceof Error ? recordErr.name : "UnknownError",
+                contactId: contact.id,
+                campaignId,
+              },
               "Failed to record campaign contact failure; skipping to next",
             );
           }
