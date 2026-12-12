@@ -102,7 +102,14 @@ async function prepareCampaignHtml(
 
       return { campaign, html };
     } catch (error) {
-      logger.error({ err: error }, "Failed to parse campaign content");
+      logger.error(
+        {
+          campaignId: campaign.id,
+          teamId: campaign.teamId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        },
+        "Failed to parse campaign content",
+      );
       throw new Error("Failed to parse campaign content");
     }
   }
@@ -164,7 +171,14 @@ async function renderCampaignHtmlForContact({
         linkValues,
       });
     } catch (error) {
-      logger.error({ err: error }, "Failed to parse campaign content");
+      logger.error(
+        {
+          campaignId: campaign.id,
+          teamId: campaign.teamId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        },
+        "Failed to parse campaign content",
+      );
       throw new Error("Failed to parse campaign content");
     }
   }
@@ -219,7 +233,10 @@ export async function createCampaignFromApi({
     try {
       JSON.parse(content);
     } catch (error) {
-      logger.error({ err: error }, "Invalid campaign content JSON from API");
+      logger.error(
+        { teamId, errorName: error instanceof Error ? error.name : "UnknownError" },
+        "Invalid campaign content JSON from API",
+      );
       throw new UnsendApiError({
         code: "BAD_REQUEST",
         message: "Invalid content JSON",

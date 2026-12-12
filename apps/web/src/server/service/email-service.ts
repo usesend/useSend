@@ -65,9 +65,17 @@ async function loadTeamTemplate(
     });
   }
 
+  let content;
+  try {
+    content = JSON.parse(template.content || "{}");
+  } catch {
+    // The API logs unhandled errors, and JSON.parse can quote template content.
+    throw new SyntaxError("Invalid template content JSON");
+  }
+
   return {
     subject: template.subject || "",
-    renderer: new EmailRenderer(JSON.parse(template.content || "{}")),
+    renderer: new EmailRenderer(content),
   };
 }
 
