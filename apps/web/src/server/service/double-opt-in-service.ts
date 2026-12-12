@@ -226,6 +226,7 @@ export async function confirmDoubleOptInSubscription({
     data: {
       subscribed: true,
       unsubscribeReason: null,
+      doubleOptInConfirmedAt: new Date(),
     },
   });
 }

@@ -315,6 +315,7 @@ describe("double-opt-in-service", () => {
         hash: "invalid-hash",
       }),
     ).rejects.toThrow("Invalid confirmation link");
+    expect(mockDb.contact.update).not.toHaveBeenCalled();
   });
 
   it("returns existing contact when already subscribed", async () => {
@@ -382,11 +383,60 @@ describe("double-opt-in-service", () => {
       data: {
         subscribed: true,
         unsubscribeReason: null,
+        doubleOptInConfirmedAt: new Date("2026-02-08T00:00:00.000Z"),
       },
     });
     expect(result).toMatchObject({
       id: "contact_1",
       subscribed: true,
     });
+  });
+
+  it("records the time the link was clicked, not when it was sent", async () => {
+    const expiresAt = Date.now() + 60_000;
+    vi.setSystemTime(new Date("2026-02-08T00:00:30.000Z"));
+
+    mockDb.contact.findUnique.mockResolvedValue({
+      id: "contact_1",
+      subscribed: false,
+      unsubscribeReason: null,
+      doubleOptInConfirmedAt: null,
+    });
+    mockDb.contact.update.mockImplementation(({ data }) => ({
+      id: "contact_1",
+      ...data,
+    }));
+
+    const result = await confirmDoubleOptInSubscription({
+      contactId: "contact_1",
+      expiresAt: String(expiresAt),
+      hash: getHash("contact_1", expiresAt),
+    });
+
+    expect(result.doubleOptInConfirmedAt).toEqual(
+      new Date("2026-02-08T00:00:30.000Z"),
+    );
+  });
+
+  it("keeps the original confirmation time when the link is clicked again", async () => {
+    const expiresAt = Date.now() + 60_000;
+    const confirmedAt = new Date("2026-02-01T12:00:00.000Z");
+    const contact = {
+      id: "contact_1",
+      subscribed: true,
+      unsubscribeReason: null,
+      doubleOptInConfirmedAt: confirmedAt,
+    };
+
+    mockDb.contact.findUnique.mockResolvedValue(contact);
+
+    const result = await confirmDoubleOptInSubscription({
+      contactId: "contact_1",
+      expiresAt: String(expiresAt),
+      hash: getHash("contact_1", expiresAt),
+    });
+
+    expect(mockDb.contact.update).not.toHaveBeenCalled();
+    expect(result.doubleOptInConfirmedAt).toBe(confirmedAt);
   });
 });

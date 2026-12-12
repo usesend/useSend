@@ -94,4 +94,51 @@ describe("GET /v1/contactBooks/{contactBookId}/contacts/{contactId}", () => {
       },
     });
   });
+
+  it.each([
+    {
+      name: "confirmed via double opt-in",
+      doubleOptInConfirmedAt: new Date("2026-02-08T10:15:00.000Z"),
+      expected: "2026-02-08T10:15:00.000Z",
+    },
+    {
+      name: "never confirmed",
+      doubleOptInConfirmedAt: null,
+      expected: null,
+    },
+  ])(
+    "returns doubleOptInConfirmedAt for a contact that was $name",
+    async ({ doubleOptInConfirmedAt, expected }) => {
+      mockDb.contact.findFirst.mockResolvedValue({
+        id: "contact_1",
+        email: "alice@example.com",
+        firstName: null,
+        lastName: null,
+        subscribed: true,
+        unsubscribeReason: null,
+        properties: {},
+        contactBookId: "cb_team_1",
+        createdAt: new Date("2026-02-01T00:00:00.000Z"),
+        updatedAt: new Date("2026-02-09T00:00:00.000Z"),
+        doubleOptInConfirmedAt,
+      });
+
+      const app = getApp();
+      getContact(app);
+
+      const response = await app.request(
+        "http://localhost/api/v1/contactBooks/cb_team_1/contacts/contact_1",
+        {
+          headers: {
+            Authorization: "Bearer test-key",
+          },
+        },
+      );
+
+      expect(response.status).toBe(200);
+
+      const body = await response.json();
+      expect(body).toHaveProperty("doubleOptInConfirmedAt", expected);
+    },
+  );
 });

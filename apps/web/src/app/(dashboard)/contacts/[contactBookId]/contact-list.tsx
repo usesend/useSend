@@ -16,7 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from "@usesend/ui/src/table";
-import { formatDistanceToNow } from "date-fns";
+import { format, formatDistanceToNow } from "date-fns";
 import Image from "next/image";
 import { useUrlState } from "~/hooks/useUrlState";
 import { api } from "~/trpc/react";
@@ -144,6 +144,7 @@ export default function ContactList({
       "Subscribed",
       "Unsubscribe Reason",
       "Created At",
+      "Double Opt-In Confirmed At",
       ...(contactBookVariables ?? []),
     ];
 
@@ -155,6 +156,7 @@ export default function ContactList({
       escapeCell(contact.subscribed ? "Yes" : "No"),
       escapeCell(contact.unsubscribeReason ?? ""),
       escapeCell(contact.createdAt.toISOString()),
+      escapeCell(contact.doubleOptInConfirmedAt?.toISOString() ?? ""),
       ...(contactBookVariables ?? []).map((variable) =>
         escapeCell(
           getContactPropertyValue(
@@ -262,6 +264,12 @@ export default function ContactList({
                     !contact.subscribed &&
                     !contact.unsubscribeReason;
 
+                  const subscribedBadge = (
+                    <div className="text-center w-[130px] rounded capitalize py-1 text-xs bg-green/15 text-green border border-green/25">
+                      Subscribed
+                    </div>
+                  );
+
                   return (
                     <TableRow key={contact.id} className="">
                       <TableCell className="font-medium">
@@ -288,9 +296,22 @@ export default function ContactList({
                       </TableCell>
                       <TableCell>
                         {contact.subscribed ? (
-                          <div className="text-center w-[130px] rounded capitalize py-1 text-xs bg-green/15 text-green border border-green/25">
-                            Subscribed
-                          </div>
+                          contact.doubleOptInConfirmedAt ? (
+                            <Tooltip>
+                              <TooltipTrigger>{subscribedBadge}</TooltipTrigger>
+                              <TooltipContent>
+                                <p>
+                                  Confirmed via double opt-in on{" "}
+                                  {format(
+                                    new Date(contact.doubleOptInConfirmedAt),
+                                    "MMM d, yyyy, HH:mm",
+                                  )}
+                                </p>
+                              </TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            subscribedBadge
+                          )
                         ) : isPendingConfirmation ? (
                           <div className="text-center w-[130px] rounded capitalize py-1 text-xs bg-yellow/20 text-yellow border border-yellow/20">
                             Pending

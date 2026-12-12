@@ -1160,7 +1160,13 @@
                       },
                       "contactBookId": { "type": "string" },
                       "createdAt": { "type": "string" },
-                      "updatedAt": { "type": "string" }
+                      "updatedAt": { "type": "string" },
+                      "doubleOptInConfirmedAt": {
+                        "type": "string",
+                        "nullable": true,
+                        "description": "When the contact confirmed its subscription via the double opt-in link. Null if it never did (e.g. subscribed via API or before double opt-in was enabled).",
+                        "example": "2026-02-08T10:15:00.000Z"
+                      }
                     },
                     "required": [
                       "id",
@@ -1168,7 +1174,8 @@
                       "properties",
                       "contactBookId",
                       "createdAt",
-                      "updatedAt"
+                      "updatedAt",
+                      "doubleOptInConfirmedAt"
                     ]
                   }
                 }
@@ -1261,7 +1268,13 @@
                     },
                     "contactBookId": { "type": "string" },
                     "createdAt": { "type": "string" },
-                    "updatedAt": { "type": "string" }
+                    "updatedAt": { "type": "string" },
+                    "doubleOptInConfirmedAt": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "When the contact confirmed its subscription via the double opt-in link. Null if it never did (e.g. subscribed via API or before double opt-in was enabled).",
+                      "example": "2026-02-08T10:15:00.000Z"
+                    }
                   },
                   "required": [
                     "id",
@@ -1269,7 +1282,8 @@
                     "properties",
                     "contactBookId",
                     "createdAt",
-                    "updatedAt"
+                    "updatedAt",
+                    "doubleOptInConfirmedAt"
                   ]
                 }
               }

@@ -391,16 +391,19 @@ enum SuppressionReason {
 }
 
 model Contact {
-  id                String             @id @default(cuid())
-  firstName         String?
-  lastName          String?
-  email             String
-  subscribed        Boolean            @default(true)
-  unsubscribeReason UnsubscribeReason?
-  properties        Json
-  contactBookId     String
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
+  id                     String             @id @default(cuid())
+  firstName              String?
+  lastName               String?
+  email                  String
+  subscribed             Boolean            @default(true)
+  unsubscribeReason      UnsubscribeReason?
+  properties             Json
+  contactBookId          String
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+  /// Set only when a pending contact clicks the double opt-in confirmation link.
+  /// Serves as documented consent (e.g. GDPR); never set via API or dashboard.
+  doubleOptInConfirmedAt DateTime?
 
   contactBook ContactBook @relation(fields: [contactBookId], references: [id], onDelete: Cascade)
 
