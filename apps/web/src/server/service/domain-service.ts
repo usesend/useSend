@@ -326,7 +326,14 @@ function buildDomainPayload(domain: Domain): DomainPayload {
   };
 }
 
-export async function validateDomainFromEmail(email: string, teamId: number) {
+/** A client that can read domains: `db` or a transaction. */
+export type DomainDbClient = Pick<typeof db, "domain">;
+
+export async function validateDomainFromEmail(
+  email: string,
+  teamId: number,
+  client: DomainDbClient = db,
+) {
   const fromDomain = parseFromAddress(email)?.domain;
 
   if (!fromDomain) {
@@ -336,7 +343,7 @@ export async function validateDomainFromEmail(email: string, teamId: number) {
     });
   }
 
-  const domain = await db.domain.findFirst({
+  const domain = await client.domain.findFirst({
     where: { name: fromDomain, teamId },
   });
 
@@ -360,10 +367,11 @@ export async function validateDomainFromEmail(email: string, teamId: number) {
 export async function validateApiKeyDomainAccess(
   email: string,
   teamId: number,
-  apiKey: ApiKey & { domain?: { name: string } | null },
+  apiKey: Pick<ApiKey, "domainId">,
+  client: DomainDbClient = db,
 ) {
   // First validate the domain exists and is verified
-  const domain = await validateDomainFromEmail(email, teamId);
+  const domain = await validateDomainFromEmail(email, teamId, client);
 
   // If API key has no domain restriction (domainId is null), allow all domains
   if (!apiKey.domainId) {

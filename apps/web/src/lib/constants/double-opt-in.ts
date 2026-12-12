@@ -57,6 +57,13 @@ export const DEFAULT_DOUBLE_OPT_IN_CONTENT = JSON.stringify(
   DEFAULT_DOUBLE_OPT_IN_CONTENT_JSON,
 );
 
+/** Double opt-in settings every new contact book starts with. */
+export const NEW_CONTACT_BOOK_DOUBLE_OPT_IN_DEFAULTS = {
+  doubleOptInEnabled: true,
+  doubleOptInSubject: DEFAULT_DOUBLE_OPT_IN_SUBJECT,
+  doubleOptInContent: DEFAULT_DOUBLE_OPT_IN_CONTENT,
+} as const;
+
 export const DOUBLE_OPT_IN_EDITOR_VARIABLES = [
   "email",
   "firstName",

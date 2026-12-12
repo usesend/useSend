@@ -1,5 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { ContactBookSchema } from "~/lib/zod/contact-book-schema";
+import { db } from "~/server/db";
+import { UnsendApiError } from "~/server/public-api/api-error";
+import { assertApiKeyCanUseDoubleOptInSender } from "~/server/public-api/api-key-scope";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { updateContactBook as updateContactBookService } from "~/server/service/contact-book-service";
 import { getContactBook } from "../../api-utils";
@@ -76,7 +79,26 @@ function updateContactBook(app: PublicAPIApp) {
 
     await getContactBook(c, team.id);
 
-    const updated = await updateContactBookService(contactBookId, body);
+    const updated = await db.$transaction(async (tx) => {
+      // Lock the row so the double opt-in settings checked below are the ones
+      // this update is applied to.
+      await tx.$queryRaw`SELECT id FROM "ContactBook" WHERE id = ${contactBookId} FOR UPDATE`;
+      const current = await tx.contactBook.findUnique({
+        where: { id: contactBookId, teamId: team.id },
+        select: { doubleOptInEnabled: true, doubleOptInFrom: true },
+      });
+
+      if (!current) {
+        throw new UnsendApiError({
+          code: "NOT_FOUND",
+          message: "Contact book not found for this team",
+        });
+      }
+
+      await assertApiKeyCanUseDoubleOptInSender(team, body, current, tx);
+
+      return updateContactBookService(contactBookId, body, tx);
+    });
 
     return c.json({
       ...updated,

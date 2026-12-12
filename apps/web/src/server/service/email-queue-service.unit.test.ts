@@ -8,7 +8,6 @@ const {
   mockQueueAddBulk,
   mockSendRawEmail,
   mockCheckEmailLimit,
-  mockGetConfigurationSetName,
   workers,
 } = vi.hoisted(() => ({
   mockDb: {
@@ -28,7 +27,6 @@ const {
   mockQueueAddBulk: vi.fn(async () => []),
   mockSendRawEmail: vi.fn(),
   mockCheckEmailLimit: vi.fn(),
-  mockGetConfigurationSetName: vi.fn(async () => "config-set"),
   workers: [] as Array<{
     name: string;
     processor: Processor;
@@ -61,8 +59,15 @@ vi.mock("~/server/redis", () => ({
   BULL_PREFIX: "test",
 }));
 vi.mock("~/server/aws/ses", () => ({ sendRawEmail: mockSendRawEmail }));
-vi.mock("~/utils/ses-utils", () => ({
-  getConfigurationSetName: mockGetConfigurationSetName,
+vi.mock("~/server/service/ses-settings-service", () => ({
+  SesSettingsService: {
+    getSetting: async () => ({
+      configGeneral: "general",
+      configClick: "click",
+      configOpen: "open",
+      configFull: "full",
+    }),
+  },
 }));
 vi.mock("~/server/service/limit-service", () => ({
   LimitService: { checkEmailLimit: mockCheckEmailLimit },
@@ -168,11 +173,20 @@ describe("EmailQueueService send retries", () => {
     EmailQueueService.initializeQueue("us-east-1", 14, 100);
   });
 
-  function process(job: { attemptsMade: number; attempts: number }) {
+  function process(job: {
+    attemptsMade: number;
+    attempts: number;
+    content?: { text?: string; html?: string };
+  }) {
     const worker = workers.find((w) => w.name === "us-east-1-transaction")!;
     return worker.processor({
       id: email.id,
-      data: { emailId: email.id, timestamp: Date.now(), teamId: email.teamId },
+      data: {
+        emailId: email.id,
+        timestamp: Date.now(),
+        teamId: email.teamId,
+        content: job.content,
+      },
       attemptsMade: job.attemptsMade,
       opts: { attempts: job.attempts },
     } as unknown as Parameters<Processor>[0]);
@@ -286,5 +300,69 @@ describe("EmailQueueService send retries", () => {
       },
     });
     expect(mockDb.emailEvent.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { queueOnly: true, openTracking: true, expected: "open" },
+    { queueOnly: true, openTracking: false, expected: "general" },
+    { queueOnly: false, openTracking: true, expected: "full" },
+    { queueOnly: false, openTracking: false, expected: "click" },
+  ])(
+    "uses the $expected SES configuration on a click-tracking domain (queueOnly=$queueOnly, openTracking=$openTracking)",
+    async ({ queueOnly, openTracking, expected }) => {
+      mockDb.domain.findUnique.mockResolvedValue({
+        region: "us-east-1",
+        clickTracking: true,
+        openTracking,
+      });
+      mockDb.email.findUnique.mockResolvedValue({
+        ...email,
+        domainId: 1,
+        ...(queueOnly && { html: null, text: null }),
+      });
+      mockSendRawEmail.mockResolvedValueOnce("ses-message-id");
+
+      await process({
+        attemptsMade: 0,
+        attempts: 3,
+        content: queueOnly
+          ? { html: '<a href="https://example.com/invite">Join</a>' }
+          : undefined,
+      });
+
+      expect(mockSendRawEmail).toHaveBeenCalledWith(
+        expect.objectContaining({ configurationSetName: expected }),
+      );
+    },
+  );
+
+  it("sends a body that came with the job and doesn't store it", async () => {
+    mockDb.email.findUnique.mockResolvedValue({
+      ...email,
+      html: null,
+      text: null,
+    });
+    mockSendRawEmail.mockResolvedValueOnce("ses-message-id");
+
+    await process({
+      attemptsMade: 0,
+      attempts: 3,
+      content: { text: "Your code: ABC123", html: "<p>ABC123</p>" },
+    });
+
+    expect(mockSendRawEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: "Your code: ABC123",
+        html: "<p>ABC123</p>",
+      }),
+    );
+    expect(mockDb.email.update).toHaveBeenCalledWith({
+      where: { id: email.id },
+      data: {
+        sesEmailId: "ses-message-id",
+        attachments: null,
+        headers: null,
+      },
+    });
   });
 });
