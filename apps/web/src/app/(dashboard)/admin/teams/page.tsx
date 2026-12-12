@@ -34,7 +34,10 @@ import { isCloud } from "~/utils/common";
 
 const searchSchema = z.object({
   query: z
-    .string({ required_error: "Enter a team ID, name, domain, member email, or subscription ID" })
+    .string({
+      required_error:
+        "Enter a team ID, name, domain, member email, or subscription ID",
+    })
     .trim()
     .min(1, "Enter a team ID, name, domain, member email, or subscription ID"),
 });
@@ -48,6 +51,8 @@ const updateSchema = z.object({
   apiRateLimit: z.coerce.number().int().min(1).max(10_000),
   dailyEmailLimit: z.coerce.number().int().min(0).max(10_000_000),
   isBlocked: z.boolean(),
+  freePlanAllowed: z.boolean(),
+  sendingPaused: z.boolean(),
   plan: z.enum(["FREE", "BASIC"]),
 });
 
@@ -68,9 +73,25 @@ export default function AdminTeamsPage() {
       apiRateLimit: 1,
       dailyEmailLimit: 0,
       isBlocked: false,
+      freePlanAllowed: false,
+      sendingPaused: false,
       plan: "FREE",
     },
   });
+
+  // Reset the form only when a different team or new settings arrive, not
+  // when just the held campaigns or actions change (a Release keeps edits).
+  const settingsKey = team
+    ? JSON.stringify([
+        team.id,
+        team.apiRateLimit,
+        team.dailyEmailLimit,
+        team.isBlocked,
+        team.freePlanAllowed,
+        Boolean(team.sendingPausedAt),
+        team.plan,
+      ])
+    : null;
 
   useEffect(() => {
     if (team) {
@@ -78,10 +99,13 @@ export default function AdminTeamsPage() {
         apiRateLimit: team.apiRateLimit,
         dailyEmailLimit: team.dailyEmailLimit,
         isBlocked: team.isBlocked,
+        freePlanAllowed: team.freePlanAllowed,
+        sendingPaused: Boolean(team.sendingPausedAt),
         plan: team.plan,
       });
     }
-  }, [team, updateForm]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsKey, updateForm]);
 
   if (!isCloud()) {
     return (
@@ -106,6 +130,14 @@ export default function AdminTeamsPage() {
     },
   });
 
+  const releaseCampaign = api.admin.releaseCampaign.useMutation({
+    onSuccess: (updated) => {
+      if (updated) setTeam(updated);
+      toast.success("Campaign released");
+    },
+    onError: (error) => toast.error(error.message),
+  });
+
   const updateTeam = api.admin.updateTeamSettings.useMutation({
     onSuccess: (updated) => {
       setTeam(updated);
@@ -113,6 +145,8 @@ export default function AdminTeamsPage() {
         apiRateLimit: updated.apiRateLimit,
         dailyEmailLimit: updated.dailyEmailLimit,
         isBlocked: updated.isBlocked,
+        freePlanAllowed: updated.freePlanAllowed,
+        sendingPaused: Boolean(updated.sendingPausedAt),
         plan: updated.plan,
       });
       toast.success("Team settings updated");
@@ -186,7 +220,10 @@ export default function AdminTeamsPage() {
               <p className="text-sm text-muted-foreground">Team</p>
               <p className="text-xl font-semibold">{team.name}</p>
               <p className="text-xs text-muted-foreground">
-                ID #{team.id} • Created {formatDistanceToNow(new Date(team.createdAt), { addSuffix: true })}
+                ID #{team.id} • Created{" "}
+                {formatDistanceToNow(new Date(team.createdAt), {
+                  addSuffix: true,
+                })}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -194,12 +231,17 @@ export default function AdminTeamsPage() {
               <Badge variant={team.isBlocked ? "destructive" : "outline"}>
                 {team.isBlocked ? "Blocked" : "Active"}
               </Badge>
+              {team.sendingPausedAt ? (
+                <Badge variant="destructive">Sending paused</Badge>
+              ) : null}
             </div>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <div className="space-y-3">
-              <h3 className="text-sm font-medium text-muted-foreground">Members</h3>
+              <h3 className="text-sm font-medium text-muted-foreground">
+                Members
+              </h3>
               <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
                 {team.teamUsers.length ? (
                   team.teamUsers.map((member) => (
@@ -208,19 +250,27 @@ export default function AdminTeamsPage() {
                       className="flex items-center justify-between rounded-md bg-background px-3 py-2 text-sm"
                     >
                       <div>
-                        <p className="font-medium">{member.user.name ?? member.user.email}</p>
-                        <p className="text-xs text-muted-foreground">{member.user.email}</p>
+                        <p className="font-medium">
+                          {member.user.name ?? member.user.email}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {member.user.email}
+                        </p>
                       </div>
                       <Badge variant="outline">{member.role}</Badge>
                     </div>
                   ))
                 ) : (
-                  <p className="text-xs text-muted-foreground">No members found.</p>
+                  <p className="text-xs text-muted-foreground">
+                    No members found.
+                  </p>
                 )}
               </div>
             </div>
             <div className="space-y-3">
-              <h3 className="text-sm font-medium text-muted-foreground">Domains</h3>
+              <h3 className="text-sm font-medium text-muted-foreground">
+                Domains
+              </h3>
               <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
                 {team.domains.length ? (
                   team.domains.map((domain) => (
@@ -229,7 +279,11 @@ export default function AdminTeamsPage() {
                       className="flex items-center justify-between rounded-md bg-background px-3 py-2 text-sm"
                     >
                       <span>{domain.name}</span>
-                      <Badge variant={domain.status === "SUCCESS" ? "outline" : "secondary"}>
+                      <Badge
+                        variant={
+                          domain.status === "SUCCESS" ? "outline" : "secondary"
+                        }
+                      >
                         {domain.status === "SUCCESS"
                           ? "Verified"
                           : domain.status.toLowerCase()}
@@ -237,7 +291,9 @@ export default function AdminTeamsPage() {
                     </div>
                   ))
                 ) : (
-                  <p className="text-xs text-muted-foreground">No domains connected.</p>
+                  <p className="text-xs text-muted-foreground">
+                    No domains connected.
+                  </p>
                 )}
               </div>
             </div>
@@ -251,7 +307,10 @@ export default function AdminTeamsPage() {
 
           <div className="rounded-lg border p-6">
             <Form {...updateForm}>
-              <form onSubmit={updateForm.handleSubmit(onUpdateSubmit)} className="grid gap-6 lg:grid-cols-2">
+              <form
+                onSubmit={updateForm.handleSubmit(onUpdateSubmit)}
+                className="grid gap-6 lg:grid-cols-2"
+              >
                 <FormField
                   control={updateForm.control}
                   name="apiRateLimit"
@@ -307,7 +366,11 @@ export default function AdminTeamsPage() {
                       <FormControl>
                         <Select
                           value={field.value}
-                          onValueChange={field.onChange}
+                          // Radix Select can report "" when the form resets,
+                          // which wiped the plan and broke every save.
+                          onValueChange={(value) => {
+                            if (value) field.onChange(value);
+                          }}
                           disabled={updateTeam.isPending}
                         >
                           <SelectTrigger>
@@ -345,6 +408,54 @@ export default function AdminTeamsPage() {
                     </FormItem>
                   )}
                 />
+                <FormField
+                  control={updateForm.control}
+                  name="sendingPaused"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Sending paused</FormLabel>
+                      <FormControl>
+                        <div className="flex items-center gap-3 rounded-md border px-3 py-2">
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                            disabled={updateTeam.isPending}
+                          />
+                          <span className="text-sm text-muted-foreground">
+                            {field.value
+                              ? "Emails fail until resumed"
+                              : "Sending normally"}
+                          </span>
+                        </div>
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={updateForm.control}
+                  name="freePlanAllowed"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Free plan</FormLabel>
+                      <FormControl>
+                        <div className="flex items-center gap-3 rounded-md border px-3 py-2">
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                            disabled={updateTeam.isPending}
+                          />
+                          <span className="text-sm text-muted-foreground">
+                            {field.value
+                              ? "Can send on the free plan"
+                              : "Needs a paid plan to send"}
+                          </span>
+                        </div>
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
                 <div className="lg:col-span-2 flex justify-end">
                   <Button type="submit" disabled={updateTeam.isPending}>
                     {updateTeam.isPending ? (
@@ -358,6 +469,68 @@ export default function AdminTeamsPage() {
                 </div>
               </form>
             </Form>
+          </div>
+
+          {team.campaigns.length > 0 ? (
+            <div className="border-t pt-6">
+              <h3 className="mb-3 text-sm font-medium">
+                On hold by the Guard
+              </h3>
+              <ul className="space-y-2 text-sm">
+                {team.campaigns.map((campaign) => (
+                  <li
+                    key={campaign.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"
+                  >
+                    <div>
+                      <div className="font-medium">{campaign.name}</div>
+                      <div className="text-muted-foreground">
+                        {campaign.total.toLocaleString()} recipients, held{" "}
+                        {campaign.guardStoppedAt
+                          ? formatDistanceToNow(new Date(campaign.guardStoppedAt), {
+                              addSuffix: true,
+                            })
+                          : ""}
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={releaseCampaign.isPending}
+                      onClick={() =>
+                        releaseCampaign.mutate({ campaignId: campaign.id })
+                      }
+                    >
+                      Release
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          <div className="border-t pt-6">
+            <h3 className="mb-3 text-sm font-medium">Recent actions</h3>
+            {team.actions.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No pauses, blocks or alerts yet.
+              </p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {team.actions.map((action) => (
+                  <li key={action.id} className="flex flex-wrap gap-x-3">
+                    <span className="text-muted-foreground">
+                      {new Date(action.createdAt).toLocaleString()}
+                    </span>
+                    <span className="font-medium">{action.action}</span>
+                    <span className="text-muted-foreground">
+                      by {action.actor}
+                    </span>
+                    <span>{action.reason}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       ) : null}

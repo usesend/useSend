@@ -17,9 +17,11 @@ import { STSClient, GetCallerIdentityCommand } from "@aws-sdk/client-sts";
 import { generateKeyPairSync } from "crypto";
 import nodemailer from "nodemailer";
 import { env } from "~/env";
+import { getAwsCredentialOptions } from "~/server/aws/credentials";
 import { EmailContent } from "~/types";
 import { logger } from "../logger/log";
 import { buildHeaders } from "~/server/utils/email-headers";
+import { parseFromAddress } from "~/server/utils/from-address";
 
 let accountId: string | undefined = undefined;
 
@@ -30,10 +32,7 @@ async function getAccountId(region: string) {
 
   const stsClient = new STSClient({
     region: region,
-    credentials: {
-      accessKeyId: env.AWS_ACCESS_KEY,
-      secretAccessKey: env.AWS_SECRET_KEY,
-    },
+    ...getAwsCredentialOptions(),
   });
   const command = new GetCallerIdentityCommand({});
   const response = await stsClient.send(command);
@@ -50,10 +49,7 @@ function getSesClient(region: string) {
   return new SESv2Client({
     region: region,
     endpoint: env.AWS_SES_ENDPOINT,
-    credentials: {
-      accessKeyId: env.AWS_ACCESS_KEY,
-      secretAccessKey: env.AWS_SECRET_KEY,
-    },
+    ...getAwsCredentialOptions(),
   });
 }
 
@@ -255,10 +251,15 @@ export async function sendRawEmail({
 }) {
   const sesClient = getSesClient(region);
 
+  const parsedFrom = from ? parseFromAddress(from) : undefined;
+  if (!parsedFrom) {
+    throw new Error("From email is invalid");
+  }
+
   const { message: messageStream } = await nodemailer
     .createTransport({ streamTransport: true })
     .sendMail({
-      from,
+      from: { name: parsedFrom.name, address: parsedFrom.address },
       to,
       subject,
       html,

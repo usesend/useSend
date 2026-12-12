@@ -4,11 +4,25 @@ on:
   pull_request:
     paths:
       - "apps/web/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+      - ".nvmrc"
+      - ".github/workflows/test-web.yml"
   push:
     branches:
       - main
     paths:
       - "apps/web/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+      - ".nvmrc"
+      - ".github/workflows/test-web.yml"
 
 jobs:
   web-tests:
@@ -19,8 +33,8 @@ jobs:
       NEXTAUTH_SECRET: test-secret
       DATABASE_URL: postgresql://usesend:password@127.0.0.1:5432/usesend_test
       REDIS_URL: redis://127.0.0.1:6379/15
-      AWS_ACCESS_KEY: test-access-key
-      AWS_SECRET_KEY: test-secret-key
+      AWS_ACCESS_KEY_ID: test-access-key
+      AWS_SECRET_ACCESS_KEY: test-secret-key
       AWS_DEFAULT_REGION: us-east-1
       NEXT_PUBLIC_IS_CLOUD: "true"
       API_RATE_LIMIT: "2"
@@ -56,12 +70,13 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 8.9.0
+          version: 11.11.0
 
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # Same Node as production (Railway reads .nvmrc too)
+          node-version-file: .nvmrc
           cache: pnpm
 
       - name: Install dependencies
@@ -69,6 +84,17 @@ jobs:
 
       - name: Generate Prisma client
         run: pnpm --filter=web db:generate
+
+      - name: Type check
+        run: pnpm --filter=web typecheck
+
+      # Next.js checks route handler signatures and page exports only during
+      # a production build, which the typecheck doesn't cover.
+      - name: Production build
+        run: pnpm build:editor && pnpm build:web
+        env:
+          SKIP_ENV_VALIDATION: "true"
+          NEXT_PUBLIC_IS_CLOUD: "true"
 
       - name: Prepare test database schema
         run: pnpm --filter=web test:integration:prepare

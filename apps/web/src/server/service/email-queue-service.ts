@@ -1,4 +1,4 @@
-import { Job, Queue, Worker } from "bullmq";
+import { Queue, UnrecoverableError, Worker } from "bullmq";
 import { env } from "~/env";
 import { EmailAttachment } from "~/types";
 import { convert as htmlToText } from "html-to-text";
@@ -8,9 +8,13 @@ import { sendRawEmail } from "../aws/ses";
 import { getRedis, BULL_PREFIX } from "../redis";
 import { DEFAULT_QUEUE_OPTIONS } from "../queue/queue-constants";
 import { logger } from "../logger/log";
+import { countMailboxes } from "../utils/from-address";
 import { createWorkerHandler, TeamJob } from "../queue/bullmq-context";
 import { LimitService } from "./limit-service";
-import { sanitizeCustomHeaders } from "~/server/utils/email-headers";
+import {
+  BUILT_IN_CONTACT_VARIABLES,
+  replaceContactVariables,
+} from "../utils/contact-variable-replacement";
 // Notifications about limits are handled inside LimitService.
 
 type QueueEmailJob = TeamJob<{
@@ -18,17 +22,75 @@ type QueueEmailJob = TeamJob<{
   timestamp: number;
   unsubUrl?: string;
   isBulk?: boolean;
+  /** The body, when it isn't stored on the email (system emails). */
+  content?: { text?: string; html?: string };
 }>;
+
+// A queued email is retried only when SES explicitly refused it for sending
+// too fast: then SES definitely didn't accept it, so a retry can't send it
+// twice. Anything else (a server error, a dropped connection, a timeout) may
+// have been accepted already, and SES has no idempotency key, so it's still
+// recorded as FAILED rather than risk a duplicate to the customer's recipient.
+const EMAIL_MAX_ATTEMPTS = 3;
+const EMAIL_BASE_BACKOFF_MS = 5_000;
+
+const EMAIL_JOB_OPTIONS = {
+  ...DEFAULT_QUEUE_OPTIONS,
+  attempts: EMAIL_MAX_ATTEMPTS,
+  // Jitter spreads retries out, so a throttled burst doesn't retry in lockstep.
+  backoff: { type: "exponential", delay: EMAIL_BASE_BACKOFF_MS, jitter: 0.5 },
+};
+
+/** Marks the one failure the queue may retry: SES throttled the send. */
+export class ThrottledSendError extends Error {
+  constructor(readonly original: unknown) {
+    super(
+      `SES throttled the send: ${String((original as Error)?.message ?? original)}`,
+    );
+    this.name = "ThrottledSendError";
+  }
+}
+
+/**
+ * Only a throttled send goes back to the queue for a retry. Anything else
+ * that escapes (e.g. SES accepted the email but saving that failed) must never
+ * be retried: the retry would send the email again.
+ */
+async function executeEmailOnce(job: QueueEmailJob) {
+  try {
+    await executeEmail(job);
+  } catch (error) {
+    if (error instanceof ThrottledSendError) throw error;
+    throw new UnrecoverableError(
+      `[EmailQueueService]: not retried: ${(error as Error)?.message ?? String(error)}`,
+    );
+  }
+}
+
+/** SES refused the send for the account's send rate: it wasn't accepted. */
+export function isThrottledSendError(error: any): boolean {
+  const name = String(error?.name ?? error?.Code ?? "");
+  return (
+    name === "TooManyRequestsException" ||
+    name === "ThrottlingException" ||
+    name === "Throttling" ||
+    error?.$metadata?.httpStatusCode === 429
+  );
+}
 
 function createQueueAndWorker(region: string, quota: number, suffix: string) {
   const connection = getRedis();
 
   const queueName = `${region}-${suffix}`;
 
-  const queue = new Queue(queueName, { connection, prefix: BULL_PREFIX, skipVersionCheck: true });
+  const queue = new Queue(queueName, {
+    connection,
+    prefix: BULL_PREFIX,
+    skipVersionCheck: true,
+  });
 
   // TODO: Add team context to job data when queueing
-  const worker = new Worker(queueName, createWorkerHandler(executeEmail), {
+  const worker = new Worker(queueName, createWorkerHandler(executeEmailOnce), {
     concurrency: quota,
     connection,
     prefix: BULL_PREFIX,
@@ -48,22 +110,22 @@ export class EmailQueueService {
   public static initializeQueue(
     region: string,
     quota: number,
-    transactionalQuotaPercentage: number
+    transactionalQuotaPercentage: number,
   ) {
     logger.info(
       { region },
-      `[EmailQueueService]: Initializing queue for region`
+      `[EmailQueueService]: Initializing queue for region`,
     );
 
     const transactionalQuota = Math.floor(
-      (quota * transactionalQuotaPercentage) / 100
+      (quota * transactionalQuotaPercentage) / 100,
     );
     const marketingQuota = quota - transactionalQuota;
 
     if (this.transactionalQueue.has(region)) {
       logger.info(
         { region, transactionalQuota },
-        `[EmailQueueService]: Updating transactional quota for region`
+        `[EmailQueueService]: Updating transactional quota for region`,
       );
       const transactionalWorker = this.transactionalWorker.get(region);
       if (transactionalWorker) {
@@ -73,13 +135,13 @@ export class EmailQueueService {
     } else {
       logger.info(
         { region, transactionalQuota },
-        `[EmailQueueService]: Creating transactional queue for region`
+        `[EmailQueueService]: Creating transactional queue for region`,
       );
       const { queue: transactionalQueue, worker: transactionalWorker } =
         createQueueAndWorker(
           region,
           transactionalQuota !== 0 ? transactionalQuota : 1,
-          "transaction"
+          "transaction",
         );
       this.transactionalQueue.set(region, transactionalQueue);
       this.transactionalWorker.set(region, transactionalWorker);
@@ -88,7 +150,7 @@ export class EmailQueueService {
     if (this.marketingQueue.has(region)) {
       logger.info(
         { region, marketingQuota },
-        `[EmailQueueService]: Updating marketing quota for region`
+        `[EmailQueueService]: Updating marketing quota for region`,
       );
       const marketingWorker = this.marketingWorker.get(region);
       if (marketingWorker) {
@@ -97,13 +159,13 @@ export class EmailQueueService {
     } else {
       logger.info(
         { region, marketingQuota },
-        `[EmailQueueService]: Creating marketing queue for region`
+        `[EmailQueueService]: Creating marketing queue for region`,
       );
       const { queue: marketingQueue, worker: marketingWorker } =
         createQueueAndWorker(
           region,
           marketingQuota !== 0 ? marketingQuota : 1,
-          "marketing"
+          "marketing",
         );
       this.marketingQueue.set(region, marketingQueue);
       this.marketingWorker.set(region, marketingWorker);
@@ -116,7 +178,8 @@ export class EmailQueueService {
     region: string,
     transactional: boolean,
     unsubUrl?: string,
-    delay?: number
+    delay?: number,
+    content?: { text?: string; html?: string },
   ) {
     if (!this.initialized) {
       await this.init();
@@ -128,7 +191,7 @@ export class EmailQueueService {
     if (!queue) {
       throw new Error(`Queue for region ${region} not found`);
     }
-    queue.add(
+    await queue.add(
       emailId,
       {
         emailId,
@@ -136,8 +199,9 @@ export class EmailQueueService {
         unsubUrl,
         isBulk,
         teamId,
+        content,
       },
-      { jobId: emailId, delay, ...DEFAULT_QUEUE_OPTIONS }
+      { jobId: emailId, delay, ...EMAIL_JOB_OPTIONS },
     );
   }
 
@@ -157,7 +221,7 @@ export class EmailQueueService {
       unsubUrl?: string;
       delay?: number;
       timestamp?: number; // Optional: pass timestamp if needed for data
-    }[]
+    }[],
   ): Promise<void> {
     if (jobs.length === 0) {
       logger.info("[EmailQueueService]: No jobs provided for bulk queue.");
@@ -170,7 +234,7 @@ export class EmailQueueService {
 
     logger.info(
       { count: jobs.length },
-      `[EmailQueueService]: Starting bulk queue for jobs.`
+      `[EmailQueueService]: Starting bulk queue for jobs.`,
     );
 
     // Group jobs by region and type
@@ -198,7 +262,7 @@ export class EmailQueueService {
           transactional: boolean;
           jobDetails: typeof jobs;
         }
-      >
+      >,
     );
 
     const bulkAddPromises: Promise<any>[] = [];
@@ -208,7 +272,7 @@ export class EmailQueueService {
       if (!group || !group.queue) {
         logger.error(
           { groupKey, count: group?.jobDetails?.length ?? 0 },
-          `[EmailQueueService]: Queue not found for group during bulk add. Skipping jobs.`
+          `[EmailQueueService]: Queue not found for group during bulk add. Skipping jobs.`,
         );
         // Optionally: handle these skipped jobs (e.g., mark corresponding emails as failed)
         continue;
@@ -228,28 +292,28 @@ export class EmailQueueService {
         opts: {
           jobId: job.emailId, // Use emailId as jobId
           delay: job.delay,
-          ...DEFAULT_QUEUE_OPTIONS, // Apply default options (attempts, backoff)
+          ...EMAIL_JOB_OPTIONS, // Retries a transient send failure
         },
       }));
 
       logger.info(
         { count: bulkData.length, queue: queue.name },
-        `[EmailQueueService]: Adding jobs to queue`
+        `[EmailQueueService]: Adding jobs to queue`,
       );
       bulkAddPromises.push(
         queue.addBulk(bulkData).catch((error) => {
           logger.error(
             { err: error, queue: queue.name },
-            `[EmailQueueService]: Failed to add bulk jobs to queue`
+            `[EmailQueueService]: Failed to add bulk jobs to queue`,
           );
           // Optionally: handle bulk add failure (e.g., mark corresponding emails as failed)
-        })
+        }),
       );
     }
 
     await Promise.allSettled(bulkAddPromises);
     logger.info(
-      "[EmailQueueService]: Finished processing bulk queue requests."
+      "[EmailQueueService]: Finished processing bulk queue requests.",
     );
   }
 
@@ -257,7 +321,7 @@ export class EmailQueueService {
     emailId: string,
     region: string,
     transactional: boolean,
-    delay: number
+    delay: number,
   ) {
     if (!this.initialized) {
       await this.init();
@@ -279,7 +343,7 @@ export class EmailQueueService {
   public static async chancelEmail(
     emailId: string,
     region: string,
-    transactional: boolean
+    transactional: boolean,
   ) {
     if (!this.initialized) {
       await this.init();
@@ -304,7 +368,7 @@ export class EmailQueueService {
       this.initializeQueue(
         sesSetting.region,
         sesSetting.sesEmailRateLimit,
-        sesSetting.transactionalQuota
+        sesSetting.transactionalQuota,
       );
     }
     this.initialized = true;
@@ -314,7 +378,7 @@ export class EmailQueueService {
 async function executeEmail(job: QueueEmailJob) {
   logger.info(
     { emailId: job.data.emailId, elapsed: Date.now() - job.data.timestamp },
-    `[EmailQueueService]: Executing email job`
+    `[EmailQueueService]: Executing email job`,
   );
 
   const email = await db.email.findUnique({
@@ -330,7 +394,7 @@ async function executeEmail(job: QueueEmailJob) {
   if (!email) {
     logger.info(
       { emailId: job.data.emailId },
-      `[EmailQueueService]: Email not found, skipping`
+      `[EmailQueueService]: Email not found, skipping`,
     );
     return;
   }
@@ -344,7 +408,7 @@ async function executeEmail(job: QueueEmailJob) {
   const configurationSetName = await getConfigurationSetName(
     domain?.clickTracking ?? false,
     domain?.openTracking ?? false,
-    domain?.region ?? env.AWS_DEFAULT_REGION
+    domain?.region ?? env.AWS_DEFAULT_REGION,
   );
 
   if (!configurationSetName) {
@@ -355,11 +419,41 @@ async function executeEmail(job: QueueEmailJob) {
   const unsubUrl = job.data.unsubUrl;
   const isBulk = job.data.isBulk;
 
-  const text = email.text
-    ? email.text
-    : email.campaignId && email.html
-      ? htmlToText(email.html)
-      : undefined;
+  const content = job.data.content;
+  const html = content ? content.html : (email.html ?? undefined);
+  const text = content
+    ? content.text
+    : email.text
+      ? email.text
+      : email.campaignId && email.html
+        ? htmlToText(email.html)
+        : undefined;
+  let subject = email.subject;
+
+  if (email.campaignId && email.contactId && subject.includes("{{")) {
+    const contact = await db.contact.findUnique({
+      where: { id: email.contactId },
+      include: {
+        contactBook: {
+          select: { variables: true },
+        },
+      },
+    });
+
+    if (contact) {
+      subject = replaceContactVariables(subject, contact, [
+        ...BUILT_IN_CONTACT_VARIABLES,
+        ...contact.contactBook.variables,
+      ]);
+
+      if (subject !== email.subject) {
+        await db.email.update({
+          where: { id: email.id },
+          data: { subject },
+        });
+      }
+    }
+  }
 
   let inReplyToMessageId: string | undefined = undefined;
 
@@ -377,7 +471,19 @@ async function executeEmail(job: QueueEmailJob) {
 
   try {
     // Check limits right before sending (cloud-only)
-    const limitCheck = await LimitService.checkEmailLimit(email.teamId);
+    const limitCheck = await LimitService.checkEmailLimit(
+      email.teamId,
+      email.to,
+      {
+        id: email.id,
+        // Mailboxes as Nodemailer will send them, not array entries.
+        recipients: countMailboxes([
+          ...email.to,
+          ...(email.cc ?? []),
+          ...(email.bcc ?? []),
+        ]),
+      },
+    );
     logger.info({ limitCheck }, `[EmailQueueService]: Limit check`);
     if (limitCheck.isLimitReached) {
       await db.emailEvent.create({
@@ -404,12 +510,12 @@ async function executeEmail(job: QueueEmailJob) {
     const messageId = await sendRawEmail({
       to: email.to,
       from: email.from,
-      subject: email.subject,
+      subject,
       replyTo: email.replyTo ?? undefined,
       bcc: email.bcc,
       cc: email.cc,
       text,
-      html: email.html ?? undefined,
+      html,
       region: domain?.region ?? env.AWS_DEFAULT_REGION,
       configurationSetName,
       attachments: attachments.length > 0 ? attachments : undefined,
@@ -423,15 +529,36 @@ async function executeEmail(job: QueueEmailJob) {
 
     logger.info(
       { emailId: email.id, sesEmailId: messageId },
-      `[EmailQueueService]: Email sent`
+      `[EmailQueueService]: Email sent`,
     );
 
-    // Delete attachments and headers after sending the email
+    // Delete attachments and headers after sending the email. A body that
+    // came with the job isn't stored on the email, so it isn't written back.
     await db.email.update({
       where: { id: email.id },
-      data: { sesEmailId: messageId, text, attachments: null, headers: null },
+      data: {
+        sesEmailId: messageId,
+        ...(content ? {} : { text }),
+        attachments: null,
+        headers: null,
+      },
     });
   } catch (error: any) {
+    const attempt = job.attemptsMade + 1;
+    const attempts = job.opts.attempts ?? 1;
+
+    // A transient send failure is thrown back to the queue while the job has
+    // attempts left, so the queue retries the email after its backoff. The
+    // email is recorded as FAILED only when the error is terminal or this was
+    // the last attempt.
+    if (isThrottledSendError(error) && attempt < attempts) {
+      logger.warn(
+        { emailId: email.id, attempt, attempts, err: error },
+        `[EmailQueueService]: SES throttled the send, the queue will retry the email`,
+      );
+      throw new ThrottledSendError(error);
+    }
+
     await db.emailEvent.create({
       data: {
         emailId: email.id,

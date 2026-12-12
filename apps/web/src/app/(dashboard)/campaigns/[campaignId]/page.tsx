@@ -134,6 +134,19 @@ export default function CampaignDetailsPage({
         )}
       </div>
 
+      {campaign.guardHold ? (
+        <div className="mt-6 rounded-lg border border-red/40 bg-red/10 px-4 py-3 text-sm">
+          <p className="font-medium">This campaign is on hold for review.</p>
+          <p className="mt-1 text-muted-foreground">
+            {campaign.guardHold.reason
+              ? `We held it because ${campaign.guardHold.reason.replace(/[.\s]+$/, "")}. `
+              : ""}
+            If we got this wrong, reply to our email or write to
+            hey@usesend.com and we&apos;ll take a look.
+          </p>
+        </div>
+      ) : null}
+
       <div className="mt-10">
         <div className="grid gap-6 lg:grid-cols-2">
           <Card>
@@ -273,8 +286,13 @@ export default function CampaignDetailsPage({
                 </Link>
               </div>
             </div>
-            <div className=" dark:bg-slate-50 overflow-auto text-black rounded py-8 border-t">
-              <div dangerouslySetInnerHTML={{ __html: campaign.html ?? "" }} />
+            <div className=" dark:bg-slate-50 overflow-auto text-black rounded border-t">
+              <iframe
+                className="w-full min-h-[600px]"
+                srcDoc={campaign.html ?? ""}
+                sandbox="allow-same-origin"
+                title="Campaign email preview"
+              />
             </div>
           </div>
         </div>

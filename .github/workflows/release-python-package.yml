@@ -36,8 +36,11 @@ jobs:
         run: ls -la dist
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@v1.4.2
+        uses: pypa/gh-action-pypi-publish@v1.14.3
         with:
           user: __token__
           password: ${{ secrets.PYPI_API_TOKEN }}
           packages_dir: packages/python-sdk/dist
+          # Publish only distributions that are not on PyPI yet, so a push that
+          # does not bump the package version does not fail on a duplicate file.
+          skip-existing: true

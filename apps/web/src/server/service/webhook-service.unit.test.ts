@@ -7,6 +7,7 @@ const {
   mockLimitService,
   mockLogger,
   mockQueueAdd,
+  mockQueueGetJob,
   mockRedis,
   mockTxWebhookUpdate,
 } = vi.hoisted(() => ({
@@ -31,6 +32,7 @@ const {
       findMany: vi.fn(),
       findUnique: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
   },
   mockLimitService: {
@@ -43,6 +45,7 @@ const {
     warn: vi.fn(),
   },
   mockQueueAdd: vi.fn(),
+  mockQueueGetJob: vi.fn(),
   mockRedis: {
     eval: vi.fn(),
     set: vi.fn(),
@@ -53,6 +56,7 @@ const {
 vi.mock("bullmq", () => ({
   Queue: class {
     public add = mockQueueAdd;
+    public getJob = mockQueueGetJob;
   },
   Worker: class {
     public on = vi.fn();
@@ -76,6 +80,16 @@ vi.mock("~/server/queue/bullmq-context", () => ({
     capturedProcessWebhookCall.handler = handler;
     return handler;
   },
+}));
+
+const { mockFetchOutbound } = vi.hoisted(() => ({
+  mockFetchOutbound: vi.fn(),
+}));
+
+vi.mock("~/server/utils/outbound-url-guard", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertOutboundUrlAllowed: vi.fn(),
+  fetchOutbound: mockFetchOutbound,
 }));
 
 vi.mock("~/server/redis", () => ({
@@ -147,6 +161,7 @@ describe("WebhookService documented behavior", () => {
     mockRedis.eval.mockReset();
     mockRedis.set.mockReset();
     mockTxWebhookUpdate.mockReset();
+    mockFetchOutbound.mockReset();
 
     mockLimitService.checkWebhookLimit.mockResolvedValue({
       isLimitReached: false,
@@ -178,7 +193,7 @@ describe("WebhookService documented behavior", () => {
   it("sends documented webhook headers with retry=false on first attempt", async () => {
     mockDb.webhookCall.findUnique.mockResolvedValue(buildCall());
 
-    const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(
+    const fetchSpy = mockFetchOutbound.mockResolvedValue(
       new Response('{"ok":true}', {
         status: 200,
         headers: {
@@ -201,7 +216,7 @@ describe("WebhookService documented behavior", () => {
   it("sets retry=true header for retry attempts", async () => {
     mockDb.webhookCall.findUnique.mockResolvedValue(buildCall());
 
-    const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue(
+    const fetchSpy = mockFetchOutbound.mockResolvedValue(
       new Response("ok", {
         status: 200,
         headers: {
@@ -225,7 +240,7 @@ describe("WebhookService documented behavior", () => {
       consecutiveFailures: 1,
     });
 
-    vi.spyOn(global, "fetch").mockRejectedValue(new Error("network down"));
+    mockFetchOutbound.mockRejectedValue(new Error("network down"));
 
     await expect(invokeProcessWebhookCall(5)).rejects.toThrow("network down");
 
@@ -247,7 +262,7 @@ describe("WebhookService documented behavior", () => {
       consecutiveFailures: 0,
     });
 
-    vi.spyOn(global, "fetch").mockRejectedValue(new Error("network down"));
+    mockFetchOutbound.mockRejectedValue(new Error("network down"));
 
     await expect(invokeProcessWebhookCall(0)).rejects.toThrow("network down");
 
@@ -281,7 +296,7 @@ describe("WebhookService documented behavior", () => {
         consecutiveFailures: 30,
       });
 
-    vi.spyOn(global, "fetch").mockRejectedValue(new Error("endpoint 500"));
+    mockFetchOutbound.mockRejectedValue(new Error("endpoint 500"));
 
     await expect(invokeProcessWebhookCall(5)).resolves.toBeUndefined();
 
@@ -304,7 +319,7 @@ describe("WebhookService documented behavior", () => {
       consecutiveFailures: 1,
     });
 
-    vi.spyOn(global, "fetch").mockRejectedValue(new Error("endpoint 500"));
+    mockFetchOutbound.mockRejectedValue(new Error("endpoint 500"));
 
     await expect(invokeProcessWebhookCall(5)).rejects.toThrow("endpoint 500");
     expect(mockTxWebhookUpdate).toHaveBeenCalledTimes(1);
@@ -572,7 +587,7 @@ describe("WebhookService.emit domain filters", () => {
     await WebhookService.emit(10, "contact.created", {
       id: "contact_1",
       email: "test@example.com",
-      contactBookId: 1,
+      contactBookId: "book_1",
       subscribed: true,
       properties: {},
       firstName: null,
@@ -721,5 +736,166 @@ describe("WebhookService.emit domain filters", () => {
     });
     expect(mockDb.webhookCall.create).toHaveBeenCalledTimes(2);
     expect(mockQueueAdd).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("WebhookService.retryCall", () => {
+  const resetRow = {
+    status: WebhookCallStatus.PENDING,
+    attempt: 0,
+    nextAttemptAt: null,
+    lastError: null,
+    responseStatus: null,
+    responseTimeMs: null,
+    responseText: null,
+  };
+
+  beforeEach(() => {
+    mockDb.webhookCall.findFirst.mockReset();
+    mockDb.webhookCall.update.mockReset();
+    mockQueueAdd.mockReset();
+    mockQueueGetJob.mockReset();
+    mockDb.webhookCall.updateMany.mockReset();
+    mockDb.webhookCall.updateMany.mockResolvedValue({ count: 1 });
+
+    mockDb.webhookCall.findFirst.mockResolvedValue({
+      id: "call_123",
+      teamId: 77,
+    });
+    mockDb.webhookCall.update.mockResolvedValue({});
+    mockQueueAdd.mockResolvedValue(undefined);
+  });
+
+  it("moves a call's failed job back to the queue with its attempts reset", async () => {
+    const failedJob = {
+      isFailed: vi.fn().mockResolvedValue(true),
+      isCompleted: vi.fn().mockResolvedValue(false),
+      retry: vi.fn().mockResolvedValue(undefined),
+    };
+    mockQueueGetJob.mockResolvedValue(failedJob);
+
+    await WebhookService.retryCall({ callId: "call_123", teamId: 77 });
+
+    expect(mockDb.webhookCall.update).toHaveBeenCalledWith({
+      where: { id: "call_123" },
+      data: resetRow,
+    });
+    expect(mockQueueGetJob).toHaveBeenCalledWith("call_123");
+    expect(failedJob.retry).toHaveBeenCalledWith("failed", {
+      resetAttemptsMade: true,
+      resetAttemptsStarted: true,
+    });
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+  });
+
+  it("queues the call when no job is kept for it", async () => {
+    mockQueueGetJob.mockResolvedValue(undefined);
+
+    await WebhookService.retryCall({ callId: "call_123", teamId: 77 });
+
+    expect(mockQueueAdd).toHaveBeenCalledWith(
+      "call_123",
+      { callId: "call_123", teamId: 77 },
+      { jobId: "call_123" },
+    );
+  });
+
+  it("leaves a call that is already queued or running alone", async () => {
+    const delayedJob = {
+      isFailed: vi.fn().mockResolvedValue(false),
+      isCompleted: vi.fn().mockResolvedValue(false),
+      retry: vi.fn(),
+    };
+    mockQueueGetJob.mockResolvedValue(delayedJob);
+
+    await WebhookService.retryCall({ callId: "call_123", teamId: 77 });
+
+    expect(delayedJob.retry).not.toHaveBeenCalled();
+    // Same job id: BullMQ ignores the add while the job exists (see the
+    // requeueJob integration tests).
+    expect(mockQueueAdd).toHaveBeenCalledWith(
+      "call_123",
+      { callId: "call_123", teamId: 77 },
+      { jobId: "call_123" },
+    );
+  });
+
+  it("puts the call back as it was when it can't be queued", async () => {
+    const failedCall = {
+      id: "call_123",
+      teamId: 77,
+      status: WebhookCallStatus.FAILED,
+      attempt: 6,
+      nextAttemptAt: null,
+      lastError: "HTTP 500",
+      responseStatus: 500,
+      responseTimeMs: 120,
+      responseText: "oops",
+    };
+    mockDb.webhookCall.findFirst.mockResolvedValue(failedCall);
+    mockQueueGetJob.mockResolvedValue({
+      isFailed: vi.fn().mockResolvedValue(true),
+      isCompleted: vi.fn().mockResolvedValue(false),
+      retry: vi.fn().mockRejectedValue(new Error("Missing key for job")),
+    });
+
+    await expect(
+      WebhookService.retryCall({ callId: "call_123", teamId: 77 }),
+    ).rejects.toThrow("Missing key for job");
+
+    expect(mockDb.webhookCall.update).toHaveBeenNthCalledWith(1, {
+      where: { id: "call_123" },
+      data: resetRow,
+    });
+    expect(mockDb.webhookCall.update).toHaveBeenCalledTimes(1);
+    expect(mockDb.webhookCall.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "call_123",
+        status: WebhookCallStatus.PENDING,
+        attempt: 0,
+      },
+      data: {
+        status: WebhookCallStatus.FAILED,
+        attempt: 6,
+        nextAttemptAt: null,
+        lastError: "HTTP 500",
+        responseStatus: 500,
+        responseTimeMs: 120,
+        responseText: "oops",
+      },
+    });
+  });
+
+  it("rejects a retry for a call that is not on the team", async () => {
+    mockDb.webhookCall.findFirst.mockResolvedValue(null);
+
+    await expect(
+      WebhookService.retryCall({ callId: "missing", teamId: 77 }),
+    ).rejects.toThrow("Webhook call not found");
+
+    expect(mockQueueGetJob).not.toHaveBeenCalled();
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+  });
+
+  it("does not look up existing jobs for new calls", async () => {
+    mockDb.webhook.findMany.mockResolvedValue([
+      { id: "wh_1", teamId: 77, status: WebhookStatus.ACTIVE },
+    ]);
+    mockDb.webhookCall.create.mockResolvedValue({ id: "call_new" });
+
+    await WebhookService.emit(77, "contact.created", {
+      id: "contact_1",
+      email: "test@example.com",
+      contactBookId: "book_1",
+      subscribed: true,
+      properties: {},
+      firstName: null,
+      lastName: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    expect(mockQueueAdd).toHaveBeenCalledTimes(1);
+    expect(mockQueueGetJob).not.toHaveBeenCalled();
   });
 });

@@ -16,7 +16,9 @@ import {
   type DomainWebhookEventType,
 } from "@usesend/lib/src/webhook/webhook-events";
 import { LimitService } from "./limit-service";
+import { withPlanLimitLock } from "./plan-limit-lock";
 import type { DomainDnsRecord } from "~/types/domain";
+import { parseFromAddress } from "~/server/utils/from-address";
 import { WebhookService } from "./webhook-service";
 
 const DOMAIN_STATUS_VALUES = new Set(Object.values(DomainStatus));
@@ -322,22 +324,15 @@ function buildDomainPayload(domain: Domain): DomainPayload {
   };
 }
 
-export async function validateDomainFromEmail(email: string, teamId: number) {
-  // Extract email from format like 'Name <email@domain>' this will allow entries such as "Someone @ something <some@domain.com>" to parse correctly as well.
-  const match = email.match(/<([^>]+)>/);
-  let fromDomain: string | undefined;
+/** A client that can read domains: `db` or a transaction. */
+export type DomainDbClient = Pick<typeof db, "domain">;
 
-  if (match && match[1]) {
-    const parts = match[1].split("@");
-    fromDomain = parts.length > 1 ? parts[1] : undefined;
-  } else {
-    const parts = email.split("@");
-    fromDomain = parts.length > 1 ? parts[1] : undefined;
-  }
-
-  if (fromDomain?.endsWith(">")) {
-    fromDomain = fromDomain.slice(0, -1);
-  }
+export async function validateDomainFromEmail(
+  email: string,
+  teamId: number,
+  client: DomainDbClient = db,
+) {
+  const fromDomain = parseFromAddress(email)?.domain;
 
   if (!fromDomain) {
     throw new UnsendApiError({
@@ -346,7 +341,7 @@ export async function validateDomainFromEmail(email: string, teamId: number) {
     });
   }
 
-  const domain = await db.domain.findFirst({
+  const domain = await client.domain.findFirst({
     where: { name: fromDomain, teamId },
   });
 
@@ -370,10 +365,11 @@ export async function validateDomainFromEmail(email: string, teamId: number) {
 export async function validateApiKeyDomainAccess(
   email: string,
   teamId: number,
-  apiKey: ApiKey & { domain?: { name: string } | null },
+  apiKey: Pick<ApiKey, "domainId">,
+  client: DomainDbClient = db,
 ) {
   // First validate the domain exists and is verified
-  const domain = await validateDomainFromEmail(email, teamId);
+  const domain = await validateDomainFromEmail(email, teamId, client);
 
   // If API key has no domain restriction (domainId is null), allow all domains
   if (!apiKey.domainId) {
@@ -392,6 +388,17 @@ export async function validateApiKeyDomainAccess(
 }
 
 export async function createDomain(
+  teamId: number,
+  name: string,
+  region: string,
+  sesTenantId?: string,
+) {
+  return withPlanLimitLock(teamId, "domain", () =>
+    createDomainUnlocked(teamId, name, region, sesTenantId),
+  );
+}
+
+async function createDomainUnlocked(
   teamId: number,
   name: string,
   region: string,
@@ -632,7 +639,13 @@ export async function deleteDomain(id: number) {
     throw new Error("Error in deleting domain");
   }
 
-  const deletedRecord = await db.domain.delete({ where: { id } });
+  // API keys restricted to this domain would otherwise fall back to
+  // domainId = null (onDelete: SetNull) and become unrestricted team keys.
+  // Revoke them together with the domain instead.
+  const [, deletedRecord] = await db.$transaction([
+    db.apiKey.deleteMany({ where: { domainId: id } }),
+    db.domain.delete({ where: { id } }),
+  ]);
   try {
     await clearDomainVerificationState(id);
   } catch (error) {

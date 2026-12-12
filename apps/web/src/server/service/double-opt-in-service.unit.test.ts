@@ -49,6 +49,7 @@ vi.mock("@usesend/email-editor/src/renderer", () => ({
 
 import {
   confirmDoubleOptInSubscription,
+  getDoubleOptInFallbackFrom,
   sendDoubleOptInConfirmationEmail,
 } from "~/server/service/double-opt-in-service";
 
@@ -107,6 +108,25 @@ describe("double-opt-in-service", () => {
 
     expect(mockDb.domain.findFirst).not.toHaveBeenCalled();
     expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it("uses the team's oldest verified domain as the fallback sender", async () => {
+    mockDb.domain.findFirst.mockResolvedValue({ name: "example.com" });
+
+    await expect(getDoubleOptInFallbackFrom(7)).resolves.toBe(
+      "hello@example.com",
+    );
+    expect(mockDb.domain.findFirst).toHaveBeenCalledWith({
+      where: { teamId: 7, status: "SUCCESS" },
+      select: { name: true },
+      orderBy: { createdAt: "asc" },
+    });
+  });
+
+  it("has no fallback sender without a verified domain", async () => {
+    mockDb.domain.findFirst.mockResolvedValue(null);
+
+    await expect(getDoubleOptInFallbackFrom(7)).resolves.toBeNull();
   });
 
   it("throws when no verified domain exists", async () => {
