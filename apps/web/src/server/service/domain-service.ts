@@ -10,7 +10,13 @@ import { sendMail } from "~/server/mailer";
 import { getRedis, redisKey } from "~/server/redis";
 import { SesSettingsService } from "./ses-settings-service";
 import { UnsendApiError } from "../public-api/api-error";
-import { ApiKey, DomainStatus, type Domain } from "@prisma/client";
+import {
+  ApiKey,
+  DkimSigningType,
+  DomainStatus,
+  type Domain,
+} from "@prisma/client";
+import type { GetEmailIdentityCommandOutput } from "@aws-sdk/client-sesv2";
 import {
   type DomainPayload,
   type DomainWebhookEventType,
@@ -56,40 +62,97 @@ function parseDomainStatus(status?: string | null): DomainStatus {
   return DomainStatus.NOT_STARTED;
 }
 
+/** DNS record names are shown relative to the registrable domain. */
+function relativeToBaseDomain(hostname: string, domainName: string) {
+  const baseDomain = tldts.getDomain(domainName);
+  if (baseDomain && hostname.endsWith(`.${baseDomain}`)) {
+    return hostname.slice(0, -(baseDomain.length + 1));
+  }
+  return hostname;
+}
+
+/**
+ * The MAIL FROM domain that needs MX and SPF records, relative to the base
+ * domain, or null if SES uses its own MAIL FROM domain.
+ */
+function getMailFromRecordName(domain: Domain) {
+  if (!domain.isImported) {
+    return domain.subdomain ? `mail.${domain.subdomain}` : "mail";
+  }
+
+  return domain.mailFromDomain
+    ? relativeToBaseDomain(domain.mailFromDomain, domain.name)
+    : null;
+}
+
+function buildDkimRecords(
+  domain: Domain,
+  subdomainSuffix: string,
+): DomainDnsRecord[] {
+  const status = parseDomainStatus(domain.dkimStatus);
+
+  if (domain.dkimSigningType === DkimSigningType.EASY_DKIM) {
+    const hostedZone = domain.dkimHostedZone ?? "dkim.amazonses.com";
+    return domain.dkimTokens.map((token) => ({
+      type: "CNAME",
+      name: `${token}._domainkey${subdomainSuffix}`,
+      value: `${token}.${hostedZone}`,
+      ttl: "Auto",
+      status,
+    }));
+  }
+
+  const dkimSelector = domain.dkimSelector ?? "usesend";
+  return [
+    {
+      type: "TXT",
+      name: `${dkimSelector}._domainkey${subdomainSuffix}`,
+      // An imported identity signing with its own key: useSend never had the
+      // public key, so it can only show where the record lives.
+      value: domain.publicKey ? `p=${domain.publicKey}` : "",
+      ttl: "Auto",
+      status,
+    },
+  ];
+}
+
 function buildDnsRecords(domain: Domain): DomainDnsRecord[] {
   const subdomainSuffix = domain.subdomain ? `.${domain.subdomain}` : "";
-  const mailDomain = `mail${subdomainSuffix}`;
-  const dkimSelector = domain.dkimSelector ?? "usesend";
+  const mailFromName = getMailFromRecordName(domain);
 
   const spfStatus = parseDomainStatus(domain.spfDetails);
-  const dkimStatus = parseDomainStatus(domain.dkimStatus);
   const dmarcStatus = domain.dmarcAdded
     ? DomainStatus.SUCCESS
     : DomainStatus.NOT_STARTED;
 
+  const mxRecords: DomainDnsRecord[] = mailFromName
+    ? [
+        {
+          type: "MX",
+          name: mailFromName,
+          value: `feedback-smtp.${domain.region}.amazonses.com`,
+          ttl: "Auto",
+          priority: "10",
+          status: spfStatus,
+        },
+      ]
+    : [];
+  const spfRecords: DomainDnsRecord[] = mailFromName
+    ? [
+        {
+          type: "TXT",
+          name: mailFromName,
+          value: "v=spf1 include:amazonses.com ~all",
+          ttl: "Auto",
+          status: spfStatus,
+        },
+      ]
+    : [];
+
   return [
-    {
-      type: "MX",
-      name: mailDomain,
-      value: `feedback-smtp.${domain.region}.amazonses.com`,
-      ttl: "Auto",
-      priority: "10",
-      status: spfStatus,
-    },
-    {
-      type: "TXT",
-      name: `${dkimSelector}._domainkey${subdomainSuffix}`,
-      value: `p=${domain.publicKey}`,
-      ttl: "Auto",
-      status: dkimStatus,
-    },
-    {
-      type: "TXT",
-      name: mailDomain,
-      value: "v=spf1 include:amazonses.com ~all",
-      ttl: "Auto",
-      status: spfStatus,
-    },
+    ...mxRecords,
+    ...buildDkimRecords(domain, subdomainSuffix),
+    ...spfRecords,
     {
       type: "TXT",
       name: "_dmarc",
@@ -99,6 +162,34 @@ function buildDnsRecords(domain: Domain): DomainDnsRecord[] {
       recommended: true,
     },
   ];
+}
+
+/**
+ * The DKIM and MAIL FROM setup of an existing SES identity, in the shape
+ * stored on an imported domain.
+ */
+function getImportedIdentityAttributes(
+  identity: Pick<
+    GetEmailIdentityCommandOutput,
+    "DkimAttributes" | "MailFromAttributes"
+  >,
+) {
+  const dkim = identity.DkimAttributes;
+  const usesOwnKey = dkim?.SigningAttributesOrigin === "EXTERNAL";
+
+  return {
+    dkimSigningType: usesOwnKey
+      ? DkimSigningType.BYODKIM
+      : DkimSigningType.EASY_DKIM,
+    // For an identity with its own key, the only token is its selector.
+    dkimSelector: usesOwnKey ? (dkim?.Tokens?.[0] ?? null) : null,
+    dkimTokens: usesOwnKey ? [] : (dkim?.Tokens ?? []),
+    dkimHostedZone: usesOwnKey
+      ? null
+      : (dkim?.SigningHostedZone?.replace(/\.$/, "") ?? null),
+    mailFromDomain:
+      identity.MailFromAttributes?.MailFromDomain?.toLowerCase() || null,
+  };
 }
 
 function withDnsRecords<T extends Domain>(
@@ -456,6 +547,184 @@ async function createDomainUnlocked(
   return withDnsRecords(domain);
 }
 
+export type ImportableDomainIdentity = {
+  name: string;
+  verificationStatus: DomainStatus;
+  sendingEnabled: boolean;
+};
+
+/**
+ * Domain identities in an SES region that no team in useSend has yet. Only
+ * for the admin of a self-hosted instance: it lists everything in the
+ * instance's AWS account.
+ */
+export async function listImportableDomainIdentities(
+  region: string,
+): Promise<ImportableDomainIdentity[]> {
+  const setting = await SesSettingsService.getSetting(region);
+
+  if (!setting) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: `SES is not set up for region ${region}`,
+    });
+  }
+
+  const identities = await ses.listDomainIdentities(region);
+  const names = identities.map((identity) => identity.IdentityName!);
+
+  if (names.length === 0) {
+    return [];
+  }
+
+  // Domain names are unique across all teams, so a name any team uses is taken.
+  const knownDomains = await db.domain.findMany({
+    where: { name: { in: names, mode: "insensitive" } },
+    select: { name: true },
+  });
+  const knownNames = new Set(
+    knownDomains.map((domain) => domain.name.toLowerCase()),
+  );
+
+  return identities
+    .filter((identity) => !knownNames.has(identity.IdentityName!.toLowerCase()))
+    .map((identity) => ({
+      name: identity.IdentityName!,
+      verificationStatus: parseDomainStatus(identity.VerificationStatus),
+      sendingEnabled: identity.SendingEnabled ?? false,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Adds domain identities that already exist in SES to a team, keeping their
+ * DKIM and MAIL FROM setup. Each name is imported on its own, so one failure
+ * does not stop the others.
+ */
+export async function importDomainIdentities(
+  teamId: number,
+  region: string,
+  names: string[],
+  sesTenantId?: string,
+) {
+  const imported: DomainWithDnsRecords[] = [];
+  const failed: { name: string; error: string }[] = [];
+  const uniqueNames = [
+    ...new Set(names.map((name) => name.trim().toLowerCase())),
+  ];
+
+  for (const name of uniqueNames) {
+    try {
+      imported.push(
+        await withPlanLimitLock(teamId, "domain", () =>
+          importDomainIdentity(teamId, region, name, sesTenantId),
+        ),
+      );
+    } catch (error) {
+      logger.error(
+        { err: error, teamId, region, name },
+        "[DomainService]: Failed to import SES domain identity",
+      );
+      failed.push({
+        name,
+        error: error instanceof Error ? error.message : "Import failed",
+      });
+    }
+  }
+
+  return { imported, failed };
+}
+
+async function importDomainIdentity(
+  teamId: number,
+  region: string,
+  name: string,
+  sesTenantId?: string,
+) {
+  if (!tldts.getDomain(name)) {
+    throw new Error("Invalid domain");
+  }
+
+  const setting = await SesSettingsService.getSetting(region);
+
+  if (!setting) {
+    throw new Error(`SES is not set up for region ${region}`);
+  }
+
+  const { isLimitReached, reason } =
+    await LimitService.checkDomainLimit(teamId);
+
+  if (isLimitReached) {
+    throw new Error(reason ?? "Domain limit reached");
+  }
+
+  const existingDomain = await db.domain.findFirst({
+    where: { name: { equals: name, mode: "insensitive" } },
+    select: { id: true },
+  });
+
+  if (existingDomain) {
+    throw new Error("Domain is already added to useSend");
+  }
+
+  // Throws if the identity does not exist in this region.
+  const identity = await ses.getDomainIdentity(name, region);
+
+  if (identity.IdentityType !== "DOMAIN") {
+    throw new Error("Not a domain identity");
+  }
+
+  if (sesTenantId) {
+    await ses.associateDomainWithTenant(name, region, sesTenantId);
+  }
+
+  let domain: Domain;
+
+  try {
+    domain = await db.domain.create({
+      data: {
+        name,
+        teamId,
+        region,
+        subdomain: tldts.getSubdomain(name),
+        sesTenantId,
+        // The signing key, if any, belongs to the existing identity.
+        publicKey: "",
+        isImported: true,
+        ...getImportedIdentityAttributes(identity),
+        status: parseDomainStatus(identity.VerificationStatus?.toString()),
+        dkimStatus: identity.DkimAttributes?.Status?.toString() ?? null,
+        spfDetails:
+          identity.MailFromAttributes?.MailFromDomainStatus?.toString() ?? null,
+        // The first refresh checks DMARC and settles the verification state.
+        isVerifying: true,
+      },
+    });
+  } catch (error) {
+    if (sesTenantId) {
+      // Don't leave the identity tied to the tenant without a domain.
+      await ses
+        .deleteDomain(name, region, sesTenantId, { keepIdentity: true })
+        .catch((cleanupError) =>
+          logger.error(
+            { err: cleanupError, teamId, region, name },
+            "[DomainService]: Failed to remove tenant association after a failed import",
+          ),
+        );
+    }
+    throw error;
+  }
+
+  logger.info(
+    { domainId: domain.id, teamId, region, name },
+    "[DomainService]: Imported SES domain identity",
+  );
+
+  await emitDomainEvent(domain, "domain.created");
+
+  return withDnsRecords(domain);
+}
+
 export async function getDomain(id: number, teamId: number) {
   let domain = await db.domain.findUnique({
     where: {
@@ -512,22 +781,30 @@ export async function refreshDomainVerification(
   const _dmarcRecord = baseDomain ? await getDmarcRecord(baseDomain) : null;
   const dmarcRecord = _dmarcRecord?.[0]?.[0];
   const checkedAt = new Date();
+  // An imported identity is configured outside useSend, so follow whatever
+  // DKIM and MAIL FROM setup it has in SES now.
+  const importedAttributes = domain.isImported
+    ? getImportedIdentityAttributes(domainIdentity)
+    : null;
+  // Its DKIM or MAIL FROM may never be set up, so it is done verifying once
+  // SES has settled the identity itself.
+  const isVerifying = domain.isImported
+    ? verificationStatus !== DomainStatus.SUCCESS &&
+      verificationStatus !== DomainStatus.FAILED
+    : shouldContinueVerifying(verificationStatus, dkimStatus, spfDetails);
 
   const updatedDomain = await db.domain.update({
     where: {
       id: domain.id,
     },
     data: {
+      ...importedAttributes,
       dkimStatus: dkimStatus ?? null,
       spfDetails: spfDetails ?? null,
       status: verificationStatus,
       errorMessage: verificationError,
       dmarcAdded: Boolean(dmarcRecord),
-      isVerifying: shouldContinueVerifying(
-        verificationStatus,
-        dkimStatus,
-        spfDetails,
-      ),
+      isVerifying,
     },
   });
 
@@ -629,10 +906,12 @@ export async function deleteDomain(id: number) {
     throw new Error("Domain not found");
   }
 
+  // Imported identities may be used by other tools, so they stay in SES.
   const deleted = await ses.deleteDomain(
     domain.name,
     domain.region,
     domain.sesTenantId ?? undefined,
+    { keepIdentity: domain.isImported },
   );
 
   if (!deleted) {

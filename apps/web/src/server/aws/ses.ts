@@ -12,6 +12,8 @@ import {
   CreateTenantResourceAssociationCommand,
   DeleteTenantResourceAssociationCommand,
   DeleteSuppressedDestinationCommand,
+  ListEmailIdentitiesCommand,
+  type IdentityInfo,
 } from "@aws-sdk/client-sesv2";
 import { STSClient, GetCallerIdentityCommand } from "@aws-sdk/client-sts";
 import { generateKeyPairSync } from "crypto";
@@ -138,10 +140,38 @@ export async function addDomain(
   return publicKey;
 }
 
+/**
+ * Associates an identity that already exists in SES with a tenant, so that
+ * mail sent with that tenant name may use it. Used when importing identities.
+ */
+export async function associateDomainWithTenant(
+  domain: string,
+  region: string,
+  sesTenantId: string
+) {
+  const sesClient = getSesClient(region);
+  const response = await sesClient.send(
+    new CreateTenantResourceAssociationCommand({
+      TenantName: sesTenantId,
+      ResourceArn: await getIdentityArn(domain, region),
+    })
+  );
+
+  if (response.$metadata.httpStatusCode !== 200) {
+    logger.error({ response }, "Failed to associate domain with tenant");
+    throw new Error("Failed to associate domain with tenant");
+  }
+}
+
+/**
+ * Removes a domain from SES. With `keepIdentity`, only the tenant association
+ * is removed and the identity itself stays, for identities other tools use.
+ */
 export async function deleteDomain(
   domain: string,
   region: string,
-  sesTenantId?: string
+  sesTenantId?: string,
+  { keepIdentity = false }: { keepIdentity?: boolean } = {}
 ) {
   const sesClient = getSesClient(region);
 
@@ -165,11 +195,34 @@ export async function deleteDomain(
     }
   }
 
+  if (keepIdentity) {
+    return true;
+  }
+
   const command = new DeleteEmailIdentityCommand({
     EmailIdentity: domain,
   });
   const response = await sesClient.send(command);
   return response.$metadata.httpStatusCode === 200;
+}
+
+/** All domain identities (not email address identities) in a region. */
+export async function listDomainIdentities(region: string) {
+  const sesClient = getSesClient(region);
+  const identities: IdentityInfo[] = [];
+  let nextToken: string | undefined;
+
+  do {
+    const response = await sesClient.send(
+      new ListEmailIdentitiesCommand({ NextToken: nextToken, PageSize: 1000 })
+    );
+    identities.push(...(response.EmailIdentities ?? []));
+    nextToken = response.NextToken;
+  } while (nextToken);
+
+  return identities.filter(
+    (identity) => identity.IdentityType === "DOMAIN" && identity.IdentityName
+  );
 }
 
 export async function getDomainIdentity(domain: string, region: string) {

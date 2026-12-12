@@ -1,6 +1,15 @@
-import { SendEmailCommand, SESv2Client } from "@aws-sdk/client-sesv2";
+import {
+  DeleteEmailIdentityCommand,
+  ListEmailIdentitiesCommand,
+  SendEmailCommand,
+  SESv2Client,
+} from "@aws-sdk/client-sesv2";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { sendRawEmail } from "~/server/aws/ses";
+import {
+  deleteDomain,
+  listDomainIdentities,
+  sendRawEmail,
+} from "~/server/aws/ses";
 
 function unfold(raw: string) {
   return raw.replace(/\r\n[ \t]+/g, " ");
@@ -142,5 +151,64 @@ describe("sendRawEmail", () => {
     expect(headerBlock).toMatch(
       /^Content-Type: multipart\/alternative; boundary=".+"$/m,
     );
+  });
+});
+
+describe("listDomainIdentities", () => {
+  it("follows pagination and returns only domain identities", async () => {
+    const sendSpy = vi
+      .spyOn(SESv2Client.prototype, "send")
+      .mockResolvedValueOnce({
+        EmailIdentities: [
+          { IdentityType: "DOMAIN", IdentityName: "example.com" },
+          { IdentityType: "EMAIL_ADDRESS", IdentityName: "me@example.com" },
+        ],
+        NextToken: "page-2",
+      } as never)
+      .mockResolvedValueOnce({
+        EmailIdentities: [
+          { IdentityType: "DOMAIN", IdentityName: "news.example.com" },
+        ],
+      } as never);
+
+    const identities = await listDomainIdentities("eu-central-1");
+
+    expect(identities.map((identity) => identity.IdentityName)).toEqual([
+      "example.com",
+      "news.example.com",
+    ]);
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+    const secondCommand = sendSpy.mock
+      .calls[1]![0] as unknown as ListEmailIdentitiesCommand;
+    expect(secondCommand).toBeInstanceOf(ListEmailIdentitiesCommand);
+    expect(secondCommand.input.NextToken).toBe("page-2");
+  });
+});
+
+describe("deleteDomain", () => {
+  it("deletes the SES identity by default", async () => {
+    const sendSpy = vi
+      .spyOn(SESv2Client.prototype, "send")
+      .mockResolvedValue({ $metadata: { httpStatusCode: 200 } } as never);
+
+    await expect(deleteDomain("example.com", "eu-central-1")).resolves.toBe(
+      true,
+    );
+    expect(sendSpy.mock.calls[0]![0]).toBeInstanceOf(
+      DeleteEmailIdentityCommand,
+    );
+  });
+
+  it("keeps the SES identity when asked to", async () => {
+    const sendSpy = vi
+      .spyOn(SESv2Client.prototype, "send")
+      .mockResolvedValue({ $metadata: { httpStatusCode: 200 } } as never);
+
+    await expect(
+      deleteDomain("example.com", "eu-central-1", undefined, {
+        keepIdentity: true,
+      }),
+    ).resolves.toBe(true);
+    expect(sendSpy).not.toHaveBeenCalled();
   });
 });

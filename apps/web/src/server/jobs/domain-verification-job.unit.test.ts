@@ -78,6 +78,11 @@ function createDomain(id: number, status: DomainStatus): Domain {
     isVerifying: status !== DomainStatus.SUCCESS,
     createdAt: new Date("2026-03-01T00:00:00.000Z"),
     updatedAt: new Date("2026-03-01T00:00:00.000Z"),
+    dkimSigningType: "BYODKIM",
+    dkimTokens: [],
+    dkimHostedZone: null,
+    mailFromDomain: null,
+    isImported: false,
   };
 }
 
