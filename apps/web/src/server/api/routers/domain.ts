@@ -24,19 +24,23 @@ import {
   sesRegionSchema,
 } from "~/lib/zod/ses-setting-schema";
 
+// SES verification belongs to the AWS account, not the requesting team.
+function canImportExistingIdentity(
+  user: Parameters<typeof isPlatformAdmin>[0],
+  sesTenantId: string | null,
+) {
+  return isSelfHosted() && !sesTenantId && isPlatformAdmin(user);
+}
+
 export const domainRouter = createTRPCRouter({
   getAvailableRegions: protectedProcedure.query(async () => {
     const settings = await SesSettingsService.getAllSettings();
     return getValidSesRegions(settings.map((setting) => setting.region));
   }),
 
-  canImportExistingIdentity: teamProcedure.query(async ({ ctx }) => {
-    return (
-      isSelfHosted() &&
-      !ctx.team.sesTenantId &&
-      (await isPlatformAdmin(ctx.session.user))
-    );
-  }),
+  canImportExistingIdentity: teamProcedure.query(({ ctx }) =>
+    canImportExistingIdentity(ctx.session.user, ctx.team.sesTenantId),
+  ),
 
   createDomain: teamProcedure
     .input(
@@ -49,9 +53,7 @@ export const domainRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       if (
         input.importExisting &&
-        (!isSelfHosted() ||
-          ctx.team.sesTenantId ||
-          !(await isPlatformAdmin(ctx.session.user)))
+        !(await canImportExistingIdentity(ctx.session.user, ctx.team.sesTenantId))
       ) {
         throw new TRPCError({ code: "FORBIDDEN" });
       }

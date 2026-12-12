@@ -37,6 +37,7 @@ import {
 import { toast } from "@usesend/ui/src/toaster";
 import { useUpgradeModalStore } from "~/store/upgradeModalStore";
 import { LimitReason } from "~/lib/constants/plans";
+import { isSelfHosted } from "~/utils/common";
 
 const domainSchema = z.object({
   region: z.string().optional(),
@@ -49,7 +50,10 @@ const domainSchema = z.object({
 export default function AddDomain() {
   const [open, setOpen] = useState(false);
 
-  const canImportExisting = api.domain.canImportExistingIdentity.useQuery();
+  const canImportExisting = api.domain.canImportExistingIdentity.useQuery(
+    undefined,
+    { enabled: isSelfHosted() },
+  );
   const regionQuery = api.domain.getAvailableRegions.useQuery();
   const limitsQuery = api.limits.get.useQuery({ type: LimitReason.DOMAIN });
 

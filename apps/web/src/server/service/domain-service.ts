@@ -8,18 +8,19 @@ import { renderDomainVerificationStatusEmail } from "~/server/email-templates";
 import { logger } from "~/server/logger/log";
 import { sendMail } from "~/server/mailer";
 import { getRedis, redisKey } from "~/server/redis";
-import { SesSettingsService } from "./ses-settings-service";
-import { UnsendApiError } from "../public-api/api-error";
+import { SesSettingsService } from "~/server/service/ses-settings-service";
+import { UnsendApiError } from "~/server/public-api/api-error";
+import { isSelfHosted } from "~/utils/common";
 import { ApiKey, DomainStatus, type Domain } from "@prisma/client";
 import {
   type DomainPayload,
   type DomainWebhookEventType,
 } from "@usesend/lib/src/webhook/webhook-events";
-import { LimitService } from "./limit-service";
-import { withPlanLimitLock } from "./plan-limit-lock";
+import { LimitService } from "~/server/service/limit-service";
+import { withPlanLimitLock } from "~/server/service/plan-limit-lock";
 import type { DomainDnsRecord } from "~/types/domain";
 import { parseFromAddress } from "~/server/utils/from-address";
-import { WebhookService } from "./webhook-service";
+import { WebhookService } from "~/server/service/webhook-service";
 
 const DOMAIN_STATUS_VALUES = new Set(Object.values(DomainStatus));
 export const DOMAIN_UNVERIFIED_RECHECK_MS = 6 * 60 * 60 * 1000;
@@ -128,7 +129,7 @@ function normalizeDate(value: string | null | undefined) {
 }
 
 async function getDomainVerificationState(
-  domainId: number,
+  { id: domainId, externalSesIdentity }: Domain,
 ): Promise<DomainVerificationState> {
   const redis = getRedis();
   const [lastCheckedValue, lastNotifiedStatusValue, hasEverVerifiedValue] =
@@ -139,7 +140,8 @@ async function getDomainVerificationState(
     ]);
 
   return {
-    hasEverVerified: hasEverVerifiedValue === "1",
+    // Only verified identities can be imported, even before the first refresh.
+    hasEverVerified: externalSesIdentity || hasEverVerifiedValue === "1",
     lastCheckedAt: normalizeDate(lastCheckedValue),
     lastNotifiedStatus: DOMAIN_STATUS_VALUES.has(
       (lastNotifiedStatusValue ?? "") as DomainStatus,
@@ -389,6 +391,28 @@ export async function validateApiKeyDomainAccess(
   return domain;
 }
 
+async function getVerifiedIdentity(name: string, region: string) {
+  const existing = await db.domain.findFirst({
+    where: { name: { equals: name, mode: "insensitive" } },
+    select: { id: true },
+  });
+  if (existing) {
+    throw new UnsendApiError({
+      code: "NOT_UNIQUE",
+      message: "Domain is already registered in useSend",
+    });
+  }
+
+  const identity = await ses.getDomainIdentity(name, region);
+  if (identity.IdentityType !== "DOMAIN" || !identity.VerifiedForSendingStatus) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "SES has not verified this domain for sending in the selected region",
+    });
+  }
+  return identity;
+}
+
 export async function createDomain(
   teamId: number,
   name: string,
@@ -409,15 +433,20 @@ async function createDomainUnlocked(
   importExisting: boolean,
 ) {
   if (importExisting) {
+    if (!isSelfHosted() || sesTenantId) {
+      throw new UnsendApiError({
+        code: "FORBIDDEN",
+        message: "SES import requires a self-hosted team without SES tenant isolation",
+      });
+    }
     name = name.trim().toLowerCase();
     if (
-      sesTenantId ||
       name.length > 253 ||
       !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)
     ) {
       throw new UnsendApiError({
         code: "BAD_REQUEST",
-        message: "An existing SES identity requires a domain name and a team without SES tenant isolation",
+        message: "Invalid domain name",
       });
     }
   }
@@ -446,18 +475,10 @@ async function createDomainUnlocked(
   }
 
   const subdomain = tldts.getSubdomain(name);
-  const dkimSelector = importExisting ? null : "usesend";
   const identity = importExisting
-    ? await ses.getDomainIdentity(name, region)
+    ? await getVerifiedIdentity(name, region)
     : null;
-
-  if (identity && !identity.VerifiedForSendingStatus) {
-    throw new UnsendApiError({
-      code: "BAD_REQUEST",
-      message: "SES has not verified this domain for sending in the selected region",
-    });
-  }
-
+  const dkimSelector = identity ? null : "usesend";
   const publicKey = dkimSelector
     ? await ses.addDomain(name, region, sesTenantId, dkimSelector)
     : "";
@@ -522,7 +543,7 @@ export async function refreshDomainVerification(
     });
   }
 
-  const verificationState = await getDomainVerificationState(domain.id);
+  const verificationState = await getDomainVerificationState(domain);
   const previousStatus = domain.status;
   const domainIdentity = await ses.getDomainIdentity(
     domain.name,
@@ -736,7 +757,7 @@ async function emitDomainEvent(domain: Domain, type: DomainWebhookEventType) {
 }
 
 export async function isDomainVerificationDue(domain: Domain) {
-  const verificationState = await getDomainVerificationState(domain.id);
+  const verificationState = await getDomainVerificationState(domain);
 
   if (
     !verificationState.hasEverVerified &&

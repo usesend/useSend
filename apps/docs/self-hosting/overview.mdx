@@ -195,7 +195,9 @@ Once you log in to useSend, it will prompt you add SES configuration.
 
 ### Use an existing SES identity
 
-On a self-hosted instance, a platform administrator can select **Use an existing verified SES identity** under **Domains → Add domain**. Select the region where the domain is already verified for sending. The configured SES credentials need `ses:GetEmailIdentity` for that domain, along with the usual sending permissions.
+First configure SES in useSend for the region where the domain is verified for sending. The configured credentials need `ses:GetEmailIdentity` for that domain, along with the usual sending permissions.
+
+As the platform administrator, open **Domains → Add domain**, enter the domain name, and select **Use an existing verified SES identity**. If you have configured multiple regions, choose the one where the identity is verified. You can import one domain at a time, and only if no team already uses it. This option is unavailable on cloud or for teams with SES tenant isolation.
 
 useSend uses the identity's existing DKIM and MAIL FROM settings. Removing the domain from useSend unlinks it from the team and revokes its domain-scoped API keys. The SES identity remains available.
 
