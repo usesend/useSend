@@ -231,7 +231,6 @@ export async function sendEmail(
     logger.info(
       {
         originalCcCount: ccEmails.length,
-        filteredCcCount: filteredCcEmails.length,
         suppressedCcCount: ccEmails.length - filteredCcEmails.length,
         teamId,
       },
@@ -243,7 +242,6 @@ export async function sendEmail(
     logger.info(
       {
         originalBccCount: bccEmails.length,
-        filteredBccCount: filteredBccEmails.length,
         suppressedBccCount: bccEmails.length - filteredBccEmails.length,
         teamId,
       },
@@ -520,13 +518,6 @@ export async function sendBulkEmails(
           bcc: filteredBccEmails.length > 0 ? filteredBccEmails : undefined,
         },
         suppressed: hasSuppressedToEmails,
-        suppressedEmails: toEmails.filter((email) => suppressionResults[email]),
-        suppressedCcEmails: ccEmails.filter(
-          (email) => suppressionResults[email]
-        ),
-        suppressedBccEmails: bccEmails.filter(
-          (email) => suppressionResults[email]
-        ),
       };
     })
   );
@@ -755,9 +746,13 @@ export async function sendBulkEmails(
           delay,
           timestamp: Date.now(),
         });
-      } catch (error: any) {
+      } catch (error) {
         logger.error(
-          { err: error, to },
+          {
+            teamId,
+            originalIndex,
+            errorName: error instanceof Error ? error.name : "UnknownError",
+          },
           `Failed to create email record for recipient`
         );
         // Continue processing other emails

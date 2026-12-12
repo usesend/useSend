@@ -1363,7 +1363,6 @@ async function processContactEmail(jobData: CampaignEmailJob) {
     logger.info(
       {
         originalCcCount: ccEmails.length,
-        filteredCcCount: filteredCcEmails.length,
         suppressedCcCount: ccEmails.length - filteredCcEmails.length,
         campaignId: emailConfig.campaignId,
         teamId: emailConfig.teamId,
@@ -1376,7 +1375,6 @@ async function processContactEmail(jobData: CampaignEmailJob) {
     logger.info(
       {
         originalBccCount: bccEmails.length,
-        filteredBccCount: filteredBccEmails.length,
         suppressedBccCount: bccEmails.length - filteredBccEmails.length,
         campaignId: emailConfig.campaignId,
         teamId: emailConfig.teamId,
@@ -1625,7 +1623,11 @@ export class CampaignBatchService {
           });
         } catch (err) {
           logger.error(
-            { err, contactId: contact.id, campaignId },
+            {
+              errorName: err instanceof Error ? err.name : "UnknownError",
+              contactId: contact.id,
+              campaignId,
+            },
             "Failed to process contact; skipping to next",
           );
           try {
@@ -1645,7 +1647,12 @@ export class CampaignBatchService {
             });
           } catch (recordErr) {
             logger.error(
-              { err: recordErr, contactId: contact.id, campaignId },
+              {
+                errorName:
+                  recordErr instanceof Error ? recordErr.name : "UnknownError",
+                contactId: contact.id,
+                campaignId,
+              },
               "Failed to record campaign contact failure; skipping to next",
             );
           }

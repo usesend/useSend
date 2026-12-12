@@ -209,7 +209,7 @@ export async function parseSesHook(data: SesEvent) {
           {
             emailId: email.id,
             recipientCount: recipientEmails.length,
-            error: error instanceof Error ? error.message : "Unknown error",
+            errorName: error instanceof Error ? error.name : "UnknownError",
           },
           "Failed to add emails to suppression list",
         );
@@ -734,7 +734,10 @@ export class SesHookParser {
     try {
       await parseSesHook(event);
     } catch (error) {
-      logger.error({ error }, "Error parsing ses hook");
+      logger.error(
+        { errorName: error instanceof Error ? error.name : "UnknownError" },
+        "Error parsing ses hook",
+      );
       throw error;
     }
   }

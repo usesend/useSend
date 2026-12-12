@@ -5,7 +5,7 @@ import { simpleParser } from "mailparser";
 import { readFileSync } from "fs";
 import { extractForwardedHeaders } from "./email-headers";
 import { resolveRecipients } from "./recipients";
-import { sendEmailToUseSend, summarizeEmailForLog } from "./relay";
+import { sendEmailToUseSend } from "./relay";
 import { TlsReloader, parseReloadInterval } from "./tls-reloader";
 
 dotenv.config();
@@ -38,10 +38,9 @@ const serverOptions: SMTPServerOptions = {
     session: SMTPServerSession,
     callback: (error?: Error) => void,
   ) {
-    console.log("Receiving email data..."); // Debug statement
     simpleParser(stream, (err, parsed) => {
       if (err) {
-        console.error("Failed to parse email data:", err.message);
+        console.error("Failed to parse email data");
         return callback(err);
       }
 
@@ -77,18 +76,12 @@ const serverOptions: SMTPServerOptions = {
             : undefined,
       };
 
-      sendEmailToUseSend(emailObject, session.user, BASE_URL)
-        .then(() => callback())
-        .then(() =>
-          console.log(
-            "Email sent successfully",
-            summarizeEmailForLog(emailObject),
-          ),
-        )
-        .catch((error) => {
-          console.error("Failed to send email:", error.message);
-          callback(error);
-        });
+      sendEmailToUseSend(
+        emailObject,
+        session.user,
+        BASE_URL,
+        session.envelope.rcptTo.length,
+      ).then(() => callback(), callback);
     });
   },
   onAuth(auth, session: any, callback: (error?: Error, user?: any) => void) {

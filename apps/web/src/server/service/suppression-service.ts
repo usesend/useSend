@@ -73,7 +73,7 @@ export class SuppressionService {
           teamId,
           reason,
           source,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to add email to suppression list"
       );
@@ -107,7 +107,7 @@ export class SuppressionService {
       logger.error(
         {
           teamId,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to check email suppression status"
       );
@@ -161,7 +161,7 @@ export class SuppressionService {
       logger.error(
         {
           teamId,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to cleanup AWS SES suppression (continuing with local deletion)"
       );
@@ -203,7 +203,7 @@ export class SuppressionService {
       logger.error(
         {
           teamId,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to remove email from suppression list"
       );
@@ -329,7 +329,7 @@ export class SuppressionService {
         {
           originalCount: emails.length,
           uniqueCount: uniqueEmails.length,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to add multiple emails to suppression list"
       );
@@ -369,7 +369,7 @@ export class SuppressionService {
       logger.error(
         {
           teamId,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to get suppression stats"
       );
@@ -418,7 +418,7 @@ export class SuppressionService {
         {
           emailCount: emails.length,
           teamId,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to check multiple emails for suppression"
       );

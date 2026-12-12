@@ -1,5 +1,7 @@
 import { EmailStatus } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { logger } from "~/server/logger/log";
+import { parseSesHook } from "~/server/service/ses-hook-parser";
 import type { SesEvent } from "~/types/aws-types";
 
 const {
@@ -93,9 +95,6 @@ vi.mock("~/server/logger/log", () => ({
   },
   withLogger: vi.fn(),
 }));
-
-import { logger } from "~/server/logger/log";
-import { parseSesHook } from "~/server/service/ses-hook-parser";
 
 const email = {
   id: "email_1",

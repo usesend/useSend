@@ -302,7 +302,10 @@ export async function sendRawEmail({
     logger.info({ messageId: response.MessageId }, "Email sent!");
     return response.MessageId;
   } catch (error) {
-    logger.error({ err: error }, "Failed to send email");
+    logger.error(
+      { errorName: error instanceof Error ? error.name : "UnknownError" },
+      "Failed to send email"
+    );
     // It's better to throw the original error or a new error with more context
     // throw new Error("Failed to send email");
     throw error;
@@ -376,7 +379,7 @@ export async function deleteFromSesSuppressionList(
       return true;
     }
     logger.error(
-      { region, error: error.message },
+      { region, errorName: error.name },
       "Failed to remove email from SES suppression list"
     );
     return false;

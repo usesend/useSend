@@ -8,9 +8,13 @@ const isDev = process.env.NODE_ENV !== "production";
 type Store = { logger: pino.Logger }; // what we stash per request
 const loggerStore = new AsyncLocalStorage<Store>();
 
-export const LOG_REDACT_PATHS = [
+// A backstop for structured fields and child bindings. Keep message data out
+// of log calls: paths cannot sanitize free text or arbitrary nested payloads.
+const sensitiveFields = [
   "email",
   "contactEmail",
+  "from",
+  "replyTo",
   "to",
   "cc",
   "bcc",
@@ -21,43 +25,25 @@ export const LOG_REDACT_PATHS = [
   "filteredBcc",
   "suppressedEmails",
   "suppressedAddresses",
-  "*.email",
-  "*.contactEmail",
-  "*.to",
-  "*.cc",
-  "*.bcc",
-  "*.recipients",
-  "*.originalCc",
-  "*.filteredCc",
-  "*.originalBcc",
-  "*.filteredBcc",
-  "*.suppressedEmails",
-  "*.suppressedAddresses",
-  "suppressedEmails[*].to",
-  "suppressedEmails[*].suppressedAddresses",
-  "req.headers.authorization",
-  "headers.authorization",
+  "subject",
+  "text",
+  "html",
+  "attachments",
   "authorization",
   "apiKey",
-  "*.apiKey",
 ];
 
-export function createLoggerOptions(
-  overrides: pino.LoggerOptions = {},
-): pino.LoggerOptions {
-  return {
-    level: process.env.LOG_LEVEL ?? (isDev ? "debug" : "info"),
-    base: { service: "next-app" },
-    redact: {
-      paths: LOG_REDACT_PATHS,
-      censor: "[REDACTED]",
-    },
-    ...overrides,
-  };
-}
+export const loggerOptions: pino.LoggerOptions = {
+  level: process.env.LOG_LEVEL ?? (isDev ? "debug" : "info"),
+  base: { service: "next-app" },
+  redact: [
+    ...sensitiveFields.flatMap((key) => [key, `*.${key}`]),
+    "req.headers.authorization",
+  ],
+};
 
 export const rootLogger = pino(
-  createLoggerOptions(),
+  loggerOptions,
   isDev
     ? pinoPretty({
         colorize: true,
