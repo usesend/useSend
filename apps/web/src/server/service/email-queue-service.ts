@@ -405,8 +405,10 @@ async function executeEmail(job: QueueEmailJob) {
 
   logger.info({ domain }, `Domain`);
 
+  const content = job.data.content;
+  // SES click events would expose links from queue-only mail in logs and webhooks.
   const configurationSetName = await getConfigurationSetName(
-    domain?.clickTracking ?? false,
+    !content && (domain?.clickTracking ?? false),
     domain?.openTracking ?? false,
     domain?.region ?? env.AWS_DEFAULT_REGION,
   );
@@ -419,7 +421,6 @@ async function executeEmail(job: QueueEmailJob) {
   const unsubUrl = job.data.unsubUrl;
   const isBulk = job.data.isBulk;
 
-  const content = job.data.content;
   const html = content ? content.html : (email.html ?? undefined);
   const text = content
     ? content.text

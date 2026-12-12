@@ -8,7 +8,6 @@ const {
   mockQueueAddBulk,
   mockSendRawEmail,
   mockCheckEmailLimit,
-  mockGetConfigurationSetName,
   workers,
 } = vi.hoisted(() => ({
   mockDb: {
@@ -28,7 +27,6 @@ const {
   mockQueueAddBulk: vi.fn(async () => []),
   mockSendRawEmail: vi.fn(),
   mockCheckEmailLimit: vi.fn(),
-  mockGetConfigurationSetName: vi.fn(async () => "config-set"),
   workers: [] as Array<{
     name: string;
     processor: Processor;
@@ -61,8 +59,15 @@ vi.mock("~/server/redis", () => ({
   BULL_PREFIX: "test",
 }));
 vi.mock("~/server/aws/ses", () => ({ sendRawEmail: mockSendRawEmail }));
-vi.mock("~/utils/ses-utils", () => ({
-  getConfigurationSetName: mockGetConfigurationSetName,
+vi.mock("~/server/service/ses-settings-service", () => ({
+  SesSettingsService: {
+    getSetting: async () => ({
+      configGeneral: "general",
+      configClick: "click",
+      configOpen: "open",
+      configFull: "full",
+    }),
+  },
 }));
 vi.mock("~/server/service/limit-service", () => ({
   LimitService: { checkEmailLimit: mockCheckEmailLimit },
@@ -296,6 +301,40 @@ describe("EmailQueueService send retries", () => {
     });
     expect(mockDb.emailEvent.create).not.toHaveBeenCalled();
   });
+
+  it.each([
+    { queueOnly: true, openTracking: true, expected: "open" },
+    { queueOnly: true, openTracking: false, expected: "general" },
+    { queueOnly: false, openTracking: true, expected: "full" },
+    { queueOnly: false, openTracking: false, expected: "click" },
+  ])(
+    "uses the $expected SES configuration on a click-tracking domain (queueOnly=$queueOnly, openTracking=$openTracking)",
+    async ({ queueOnly, openTracking, expected }) => {
+      mockDb.domain.findUnique.mockResolvedValue({
+        region: "us-east-1",
+        clickTracking: true,
+        openTracking,
+      });
+      mockDb.email.findUnique.mockResolvedValue({
+        ...email,
+        domainId: 1,
+        ...(queueOnly && { html: null, text: null }),
+      });
+      mockSendRawEmail.mockResolvedValueOnce("ses-message-id");
+
+      await process({
+        attemptsMade: 0,
+        attempts: 3,
+        content: queueOnly
+          ? { html: '<a href="https://example.com/invite">Join</a>' }
+          : undefined,
+      });
+
+      expect(mockSendRawEmail).toHaveBeenCalledWith(
+        expect.objectContaining({ configurationSetName: expected }),
+      );
+    },
+  );
 
   it("sends a body that came with the job and doesn't store it", async () => {
     mockDb.email.findUnique.mockResolvedValue({

@@ -1,3 +1,6 @@
+import { authenticateApiKey } from "~/server/public-api/auth";
+import { enforceApiRateLimit } from "~/server/public-api/rate-limit";
+import { UnsendApiError } from "~/server/public-api/api-error";
 import { env } from "~/env";
 import { UseSend } from "usesend-js";
 import { isSelfHosted } from "~/utils/common";
@@ -41,7 +44,7 @@ export async function sendSignUpEmail(
   // Fallback text version
   const text = `Hey,\n\nYou can sign in to useSend by clicking the below URL:\n${url}\n\nYou can also use this OTP: ${token}\n\nThanks,\nuseSend Team`;
 
-  await sendMail(email, subject, text, html);
+  await sendPrivateMail(email, subject, text, html);
 }
 
 export async function sendTeamInviteEmail(
@@ -67,7 +70,45 @@ export async function sendTeamInviteEmail(
   // Fallback text version
   const text = `Hey,\n\nYou have been invited to join the team ${teamName} on useSend.\n\nYou can accept the invitation by clicking the below URL:\n${url}\n\nThanks,\nuseSend Team`;
 
-  await sendMail(email, subject, text, html);
+  await sendPrivateMail(email, subject, text, html);
+}
+
+// Keep sign-in codes and invite links in the queue only, never in the team's log.
+async function sendPrivateMail(
+  email: string,
+  subject: string,
+  text: string,
+  html: string,
+) {
+  if (isSelfHosted()) return sendMail(email, subject, text, html);
+
+  const key = env.USESEND_API_KEY ?? env.UNSEND_API_KEY;
+  if (!key || !env.FROM_EMAIL) {
+    throw new Error("USESEND_API_KEY/UNSEND_API_KEY not found");
+  }
+
+  try {
+    const team = await authenticateApiKey(key);
+    await enforceApiRateLimit(team);
+    await sendEmail({
+      teamId: team.id,
+      apiKeyId: team.apiKeyId,
+      to: email,
+      from: env.FROM_EMAIL,
+      subject,
+      text,
+      html,
+      storeBody: false,
+    });
+    logger.info("Email sent using usesend");
+  } catch (error) {
+    logger.error(
+      error instanceof UnsendApiError
+        ? { code: error.code, message: error.message }
+        : { code: "INTERNAL_SERVER_ERROR" },
+      "Error sending email using usesend",
+    );
+  }
 }
 
 export async function sendSubscriptionConfirmationEmail(email: string) {

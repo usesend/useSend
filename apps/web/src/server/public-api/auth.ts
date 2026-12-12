@@ -2,7 +2,6 @@ import { Context } from "hono";
 import { db } from "../db";
 import { UnsendApiError } from "./api-error";
 import { getTeamAndApiKey } from "../service/api-service";
-import { isSelfHosted } from "~/utils/common";
 import { logger } from "../logger/log";
 
 /**
@@ -27,6 +26,10 @@ export const getTeamFromToken = async (c: Context) => {
     });
   }
 
+  return authenticateApiKey(token);
+};
+
+export async function authenticateApiKey(token: string) {
   const teamAndApiKey = await getTeamAndApiKey(token);
 
   if (!teamAndApiKey) {
@@ -60,4 +63,4 @@ export const getTeamFromToken = async (c: Context) => {
     );
 
   return { ...team, apiKeyId: apiKey.id, apiKey: { domainId: apiKey.domainId } };
-};
+}
