@@ -327,19 +327,19 @@ export async function deleteFromSesSuppressionList(
       EmailAddress: email,
     });
     await sesClient.send(command);
-    logger.info({ email, region }, "Removed email from SES suppression list");
+    logger.info({ region }, "Removed email from SES suppression list");
     return true;
   } catch (error: any) {
     // NotFoundException means email wasn't in SES suppression list - that's fine
     if (error.name === "NotFoundException") {
       logger.debug(
-        { email, region },
+        { region },
         "Email not in SES suppression list (already removed or never added)"
       );
       return true;
     }
     logger.error(
-      { email, region, error: error.message },
+      { region, error: error.message },
       "Failed to remove email from SES suppression list"
     );
     return false;

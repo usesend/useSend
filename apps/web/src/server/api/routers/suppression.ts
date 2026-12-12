@@ -9,8 +9,8 @@ export const suppressionRouter = createTRPCRouter({
   getSuppressions: teamProcedure
     .input(
       z.object({
-        page: z.number().min(1).default(1),
-        limit: z.number().min(1).max(100).default(20),
+        page: z.number().int().min(1).default(1),
+        limit: z.number().int().min(1).max(100).default(20),
         search: z.string().optional(),
         reason: z.nativeEnum(SuppressionReason).optional().nullable(),
         sortBy: z.enum(["email", "reason", "createdAt"]).default("createdAt"),

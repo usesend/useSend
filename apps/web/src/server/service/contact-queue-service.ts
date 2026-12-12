@@ -104,19 +104,19 @@ async function processContactJob(job: ContactJob) {
   const { contactBookId, contact, teamId } = job.data;
 
   logger.info(
-    { contactEmail: contact.email, contactBookId },
+    { jobId: job.id, contactBookId, teamId },
     "[ContactQueueService]: Processing contact job",
   );
 
   try {
     await addOrUpdateContact(contactBookId, contact, teamId);
     logger.info(
-      { contactEmail: contact.email },
+      { jobId: job.id, contactBookId, teamId },
       "[ContactQueueService]: Successfully processed contact job",
     );
   } catch (error) {
     logger.error(
-      { contactEmail: contact.email, error },
+      { jobId: job.id, contactBookId, teamId, error },
       "[ContactQueueService]: Failed to process contact job",
     );
     throw error;

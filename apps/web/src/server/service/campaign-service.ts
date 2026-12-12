@@ -1311,7 +1311,7 @@ async function processContactEmail(jobData: CampaignEmailJob) {
     // Create suppressed email record
     logger.info(
       {
-        contactEmail: contact.email,
+        contactId: contact.id,
         campaignId: emailConfig.campaignId,
         teamId: emailConfig.teamId,
       },
@@ -1362,8 +1362,9 @@ async function processContactEmail(jobData: CampaignEmailJob) {
   if (ccEmails.length > filteredCcEmails.length) {
     logger.info(
       {
-        originalCc: ccEmails,
-        filteredCc: filteredCcEmails,
+        originalCcCount: ccEmails.length,
+        filteredCcCount: filteredCcEmails.length,
+        suppressedCcCount: ccEmails.length - filteredCcEmails.length,
         campaignId: emailConfig.campaignId,
         teamId: emailConfig.teamId,
       },
@@ -1374,8 +1375,9 @@ async function processContactEmail(jobData: CampaignEmailJob) {
   if (bccEmails.length > filteredBccEmails.length) {
     logger.info(
       {
-        originalBcc: bccEmails,
-        filteredBcc: filteredBccEmails,
+        originalBccCount: bccEmails.length,
+        filteredBccCount: filteredBccEmails.length,
+        suppressedBccCount: bccEmails.length - filteredBccEmails.length,
         campaignId: emailConfig.campaignId,
         teamId: emailConfig.teamId,
       },

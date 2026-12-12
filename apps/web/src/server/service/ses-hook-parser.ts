@@ -40,7 +40,13 @@ export async function parseSesHook(data: SesEvent) {
   const mailStatus = getEmailStatus(data);
 
   if (!mailStatus) {
-    logger.error({ data }, "Unknown email status");
+    logger.error(
+      {
+        eventType: data.eventType,
+        sesEmailId: data.mail?.messageId,
+      },
+      "Unknown email status",
+    );
     return false;
   }
 
@@ -94,7 +100,14 @@ export async function parseSesHook(data: SesEvent) {
   });
 
   if (!email) {
-    logger.error({ data }, "Email not found");
+    logger.error(
+      {
+        eventType: data.eventType,
+        sesEmailId,
+        mailStatus,
+      },
+      "Email not found",
+    );
     return false;
   }
 
@@ -186,7 +199,7 @@ export async function parseSesHook(data: SesEvent) {
         logger.info(
           {
             emailId: email.id,
-            recipients: recipientEmails,
+            recipientCount: recipientEmails.length,
             reason: isHardBounced ? "HARD_BOUNCE" : "COMPLAINT",
           },
           "Added emails to suppression list due to bounce/complaint",
@@ -195,7 +208,7 @@ export async function parseSesHook(data: SesEvent) {
         logger.error(
           {
             emailId: email.id,
-            recipients: recipientEmails,
+            recipientCount: recipientEmails.length,
             error: error instanceof Error ? error.message : "Unknown error",
           },
           "Failed to add emails to suppression list",

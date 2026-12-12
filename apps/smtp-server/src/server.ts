@@ -5,6 +5,7 @@ import { simpleParser } from "mailparser";
 import { readFileSync } from "fs";
 import { extractForwardedHeaders } from "./email-headers";
 import { resolveRecipients } from "./recipients";
+import { sendEmailToUseSend, summarizeEmailForLog } from "./relay";
 import { TlsReloader, parseReloadInterval } from "./tls-reloader";
 
 dotenv.config();
@@ -18,48 +19,6 @@ const SSL_KEY_PATH =
   process.env.USESEND_API_KEY_PATH ?? process.env.UNSEND_API_KEY_PATH;
 const SSL_CERT_PATH =
   process.env.USESEND_API_CERT_PATH ?? process.env.UNSEND_API_CERT_PATH;
-
-async function sendEmailToUseSend(emailData: any, apiKey: string) {
-  try {
-    const apiEndpoint = "/api/v1/emails";
-    const url = new URL(apiEndpoint, BASE_URL); // Combine base URL with endpoint
-    console.log("Sending email to useSend API at:", url.href); // Debug statement
-
-    const emailDataText = JSON.stringify(emailData);
-
-    const response = await fetch(url.href, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: emailDataText,
-    });
-
-    if (!response.ok) {
-      const errorData = await response.text();
-      console.error(
-        "useSend API error response: error:",
-        JSON.stringify(errorData, null, 4),
-        `\nemail data: ${emailDataText}`,
-      );
-      throw new Error(
-        `Failed to send email: ${errorData || "Unknown error from server"}`,
-      );
-    }
-
-    const responseData = await response.json();
-    console.log("useSend API response:", responseData);
-  } catch (error) {
-    if (error instanceof Error) {
-      console.error("Error message:", error.message);
-      throw new Error(`Failed to send email: ${error.message}`);
-    } else {
-      console.error("Unexpected error:", error);
-      throw new Error("Failed to send email: Unexpected error occurred");
-    }
-  }
-}
 
 function loadCertificates(): { key?: Buffer; cert?: Buffer } {
   return {
@@ -118,9 +77,14 @@ const serverOptions: SMTPServerOptions = {
             : undefined,
       };
 
-      sendEmailToUseSend(emailObject, session.user)
+      sendEmailToUseSend(emailObject, session.user, BASE_URL)
         .then(() => callback())
-        .then(() => console.log("Email sent successfully to: ", emailObject.to))
+        .then(() =>
+          console.log(
+            "Email sent successfully",
+            summarizeEmailForLog(emailObject),
+          ),
+        )
         .catch((error) => {
           console.error("Failed to send email:", error.message);
           callback(error);
