@@ -8,18 +8,19 @@ import { renderDomainVerificationStatusEmail } from "~/server/email-templates";
 import { logger } from "~/server/logger/log";
 import { sendMail } from "~/server/mailer";
 import { getRedis, redisKey } from "~/server/redis";
-import { SesSettingsService } from "./ses-settings-service";
-import { UnsendApiError } from "../public-api/api-error";
+import { SesSettingsService } from "~/server/service/ses-settings-service";
+import { UnsendApiError } from "~/server/public-api/api-error";
+import { isSelfHosted } from "~/utils/common";
 import { ApiKey, DomainStatus, type Domain } from "@prisma/client";
 import {
   type DomainPayload,
   type DomainWebhookEventType,
 } from "@usesend/lib/src/webhook/webhook-events";
-import { LimitService } from "./limit-service";
-import { withPlanLimitLock } from "./plan-limit-lock";
+import { LimitService } from "~/server/service/limit-service";
+import { withPlanLimitLock } from "~/server/service/plan-limit-lock";
 import type { DomainDnsRecord } from "~/types/domain";
 import { parseFromAddress } from "~/server/utils/from-address";
-import { WebhookService } from "./webhook-service";
+import { WebhookService } from "~/server/service/webhook-service";
 
 const DOMAIN_STATUS_VALUES = new Set(Object.values(DomainStatus));
 export const DOMAIN_UNVERIFIED_RECHECK_MS = 6 * 60 * 60 * 1000;
@@ -57,6 +58,8 @@ function parseDomainStatus(status?: string | null): DomainStatus {
 }
 
 function buildDnsRecords(domain: Domain): DomainDnsRecord[] {
+  if (domain.externalSesIdentity) return [];
+
   const subdomainSuffix = domain.subdomain ? `.${domain.subdomain}` : "";
   const mailDomain = `mail${subdomainSuffix}`;
   const dkimSelector = domain.dkimSelector ?? "usesend";
@@ -126,7 +129,7 @@ function normalizeDate(value: string | null | undefined) {
 }
 
 async function getDomainVerificationState(
-  domainId: number,
+  { id: domainId, externalSesIdentity }: Domain,
 ): Promise<DomainVerificationState> {
   const redis = getRedis();
   const [lastCheckedValue, lastNotifiedStatusValue, hasEverVerifiedValue] =
@@ -137,7 +140,8 @@ async function getDomainVerificationState(
     ]);
 
   return {
-    hasEverVerified: hasEverVerifiedValue === "1",
+    // Only verified identities can be imported, even before the first refresh.
+    hasEverVerified: externalSesIdentity || hasEverVerifiedValue === "1",
     lastCheckedAt: normalizeDate(lastCheckedValue),
     lastNotifiedStatus: DOMAIN_STATUS_VALUES.has(
       (lastNotifiedStatusValue ?? "") as DomainStatus,
@@ -387,14 +391,37 @@ export async function validateApiKeyDomainAccess(
   return domain;
 }
 
+async function getVerifiedIdentity(name: string, region: string) {
+  const existing = await db.domain.findFirst({
+    where: { name: { equals: name, mode: "insensitive" } },
+    select: { id: true },
+  });
+  if (existing) {
+    throw new UnsendApiError({
+      code: "NOT_UNIQUE",
+      message: "Domain is already registered in useSend",
+    });
+  }
+
+  const identity = await ses.getDomainIdentity(name, region);
+  if (identity.IdentityType !== "DOMAIN" || !identity.VerifiedForSendingStatus) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "SES has not verified this domain for sending in the selected region",
+    });
+  }
+  return identity;
+}
+
 export async function createDomain(
   teamId: number,
   name: string,
   region: string,
   sesTenantId?: string,
+  importExisting = false,
 ) {
   return withPlanLimitLock(teamId, "domain", () =>
-    createDomainUnlocked(teamId, name, region, sesTenantId),
+    createDomainUnlocked(teamId, name, region, sesTenantId, importExisting),
   );
 }
 
@@ -402,8 +429,27 @@ async function createDomainUnlocked(
   teamId: number,
   name: string,
   region: string,
-  sesTenantId?: string,
+  sesTenantId: string | undefined,
+  importExisting: boolean,
 ) {
+  if (importExisting) {
+    if (!isSelfHosted() || sesTenantId) {
+      throw new UnsendApiError({
+        code: "FORBIDDEN",
+        message: "SES import requires a self-hosted team without SES tenant isolation",
+      });
+    }
+    name = name.trim().toLowerCase();
+    if (
+      name.length > 253 ||
+      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(name)
+    ) {
+      throw new UnsendApiError({
+        code: "BAD_REQUEST",
+        message: "Invalid domain name",
+      });
+    }
+  }
   const domainStr = tldts.getDomain(name);
 
   logger.info({ domainStr, name, region }, "Creating domain");
@@ -429,13 +475,13 @@ async function createDomainUnlocked(
   }
 
   const subdomain = tldts.getSubdomain(name);
-  const dkimSelector = "usesend";
-  const publicKey = await ses.addDomain(
-    name,
-    region,
-    sesTenantId,
-    dkimSelector,
-  );
+  const identity = importExisting
+    ? await getVerifiedIdentity(name, region)
+    : null;
+  const dkimSelector = identity ? null : "usesend";
+  const publicKey = dkimSelector
+    ? await ses.addDomain(name, region, sesTenantId, dkimSelector)
+    : "";
 
   const domain = await db.domain.create({
     data: {
@@ -446,8 +492,12 @@ async function createDomainUnlocked(
       region,
       sesTenantId,
       dkimSelector,
-      dkimStatus: DomainStatus.NOT_STARTED,
-      spfDetails: DomainStatus.NOT_STARTED,
+      externalSesIdentity: importExisting,
+      status: importExisting ? DomainStatus.SUCCESS : DomainStatus.PENDING,
+      dkimStatus: identity?.DkimAttributes?.Status ?? DomainStatus.NOT_STARTED,
+      spfDetails:
+        identity?.MailFromAttributes?.MailFromDomainStatus ??
+        DomainStatus.NOT_STARTED,
     },
   });
 
@@ -493,7 +543,7 @@ export async function refreshDomainVerification(
     });
   }
 
-  const verificationState = await getDomainVerificationState(domain.id);
+  const verificationState = await getDomainVerificationState(domain);
   const previousStatus = domain.status;
   const domainIdentity = await ses.getDomainIdentity(
     domain.name,
@@ -504,9 +554,16 @@ export async function refreshDomainVerification(
     domainIdentity.MailFromAttributes?.MailFromDomainStatus?.toString();
   const verificationError =
     domainIdentity.VerificationInfo?.ErrorType?.toString() ?? null;
-  const verificationStatus = parseDomainStatus(
+  const sesVerificationStatus = parseDomainStatus(
     domainIdentity.VerificationStatus?.toString(),
   );
+  const verificationStatus = domain.externalSesIdentity
+    ? domainIdentity.VerifiedForSendingStatus
+      ? DomainStatus.SUCCESS
+      : sesVerificationStatus === DomainStatus.SUCCESS
+        ? DomainStatus.FAILED
+        : sesVerificationStatus
+    : sesVerificationStatus;
   const lastCheckedTime = domainIdentity.VerificationInfo?.LastCheckedTimestamp;
   const baseDomain = tldts.getDomain(domain.name);
   const _dmarcRecord = baseDomain ? await getDmarcRecord(baseDomain) : null;
@@ -523,11 +580,9 @@ export async function refreshDomainVerification(
       status: verificationStatus,
       errorMessage: verificationError,
       dmarcAdded: Boolean(dmarcRecord),
-      isVerifying: shouldContinueVerifying(
-        verificationStatus,
-        dkimStatus,
-        spfDetails,
-      ),
+      isVerifying: domain.externalSesIdentity
+        ? verificationStatus === DomainStatus.PENDING
+        : shouldContinueVerifying(verificationStatus, dkimStatus, spfDetails),
     },
   });
 
@@ -629,13 +684,14 @@ export async function deleteDomain(id: number) {
     throw new Error("Domain not found");
   }
 
-  const deleted = await ses.deleteDomain(
-    domain.name,
-    domain.region,
-    domain.sesTenantId ?? undefined,
-  );
-
-  if (!deleted) {
+  if (
+    !domain.externalSesIdentity &&
+    !(await ses.deleteDomain(
+      domain.name,
+      domain.region,
+      domain.sesTenantId ?? undefined,
+    ))
+  ) {
     throw new Error("Error in deleting domain");
   }
 
@@ -701,7 +757,7 @@ async function emitDomainEvent(domain: Domain, type: DomainWebhookEventType) {
 }
 
 export async function isDomainVerificationDue(domain: Domain) {
-  const verificationState = await getDomainVerificationState(domain.id);
+  const verificationState = await getDomainVerificationState(domain);
 
   if (
     !verificationState.hasEverVerified &&

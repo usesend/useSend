@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
+import { isPlatformAdmin } from "~/server/platform-admin";
+import { isSelfHosted } from "~/utils/common";
 
 import {
   createTRPCRouter,
@@ -21,20 +24,46 @@ import {
   sesRegionSchema,
 } from "~/lib/zod/ses-setting-schema";
 
+// SES verification belongs to the AWS account, not the requesting team.
+function canImportExistingIdentity(
+  user: Parameters<typeof isPlatformAdmin>[0],
+  sesTenantId: string | null,
+) {
+  return isSelfHosted() && !sesTenantId && isPlatformAdmin(user);
+}
+
 export const domainRouter = createTRPCRouter({
   getAvailableRegions: protectedProcedure.query(async () => {
     const settings = await SesSettingsService.getAllSettings();
     return getValidSesRegions(settings.map((setting) => setting.region));
   }),
 
+  canImportExistingIdentity: teamProcedure.query(({ ctx }) =>
+    canImportExistingIdentity(ctx.session.user, ctx.team.sesTenantId),
+  ),
+
   createDomain: teamProcedure
-    .input(z.object({ name: z.string(), region: sesRegionSchema }))
+    .input(
+      z.object({
+        name: z.string(),
+        region: sesRegionSchema,
+        importExisting: z.boolean().optional(),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
+      if (
+        input.importExisting &&
+        !(await canImportExistingIdentity(ctx.session.user, ctx.team.sesTenantId))
+      ) {
+        throw new TRPCError({ code: "FORBIDDEN" });
+      }
+
       return createDomain(
         ctx.team.id,
         input.name,
         input.region,
-        ctx.team.sesTenantId ?? undefined
+        ctx.team.sesTenantId ?? undefined,
+        input.importExisting,
       );
     }),
 
