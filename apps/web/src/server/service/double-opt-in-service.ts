@@ -270,8 +270,7 @@ export async function confirmDoubleOptInSubscription({
   if (
     current?.email !== existingContact.email ||
     !current.subscribed ||
-    current.unsubscribeReason != null ||
-    !current.doubleOptInConfirmedAt
+    current.unsubscribeReason != null
   ) {
     throw new Error("Invalid confirmation link");
   }

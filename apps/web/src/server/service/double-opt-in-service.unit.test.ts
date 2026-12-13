@@ -514,12 +514,6 @@ describe("double-opt-in-service", () => {
       unsubscribeReason: "UNSUBSCRIBED",
       doubleOptInConfirmedAt: new Date("2026-02-08T00:00:00.000Z"),
     },
-    {
-      action: "direct subscription without confirmation",
-      subscribed: true,
-      unsubscribeReason: null,
-      doubleOptInConfirmedAt: null,
-    },
   ])("rejects a concurrent $action", async ({ action, ...state }) => {
     const expiresAt = Date.now() + 60_000;
     const pending = {
@@ -541,6 +535,32 @@ describe("double-opt-in-service", () => {
         hash: getHash(pending.id, expiresAt),
       }),
     ).rejects.toThrow("Invalid confirmation link");
+    expect(mockDb.contact.updateManyAndReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a concurrent API subscription without recording confirmation", async () => {
+    const expiresAt = Date.now() + 60_000;
+    const pending = {
+      id: "contact_1",
+      email: "alice@example.com",
+      subscribed: false,
+      unsubscribeReason: null,
+      doubleOptInConfirmedAt: null,
+    };
+    const subscribed = { ...pending, subscribed: true };
+    mockDb.contact.findUnique
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(subscribed);
+    mockDb.contact.updateManyAndReturn.mockResolvedValueOnce([]);
+
+    const result = await confirmDoubleOptInSubscription({
+      contactId: pending.id,
+      expiresAt: String(expiresAt),
+      hash: getHash(pending.id, expiresAt),
+    });
+
+    expect(result).toBe(subscribed);
+    expect(result.doubleOptInConfirmedAt).toBeNull();
     expect(mockDb.contact.updateManyAndReturn).toHaveBeenCalledTimes(1);
   });
 
