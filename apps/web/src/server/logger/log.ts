@@ -8,11 +8,42 @@ const isDev = process.env.NODE_ENV !== "production";
 type Store = { logger: pino.Logger }; // what we stash per request
 const loggerStore = new AsyncLocalStorage<Store>();
 
+// A backstop for structured fields and child bindings. Keep message data out
+// of log calls: paths cannot sanitize free text or arbitrary nested payloads.
+const sensitiveFields = [
+  "email",
+  "contactEmail",
+  "from",
+  "replyTo",
+  "to",
+  "cc",
+  "bcc",
+  "recipients",
+  "originalCc",
+  "filteredCc",
+  "originalBcc",
+  "filteredBcc",
+  "suppressedEmails",
+  "suppressedAddresses",
+  "subject",
+  "text",
+  "html",
+  "attachments",
+  "authorization",
+  "apiKey",
+];
+
+export const loggerOptions: pino.LoggerOptions = {
+  level: process.env.LOG_LEVEL ?? (isDev ? "debug" : "info"),
+  base: { service: "next-app" },
+  redact: [
+    ...sensitiveFields.flatMap((key) => [key, `*.${key}`]),
+    "req.headers.authorization",
+  ],
+};
+
 export const rootLogger = pino(
-  {
-    level: process.env.LOG_LEVEL ?? (isDev ? "debug" : "info"),
-    base: { service: "next-app" },
-  },
+  loggerOptions,
   isDev
     ? pinoPretty({
         colorize: true,

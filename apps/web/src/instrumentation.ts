@@ -1,4 +1,3 @@
-import { initDomainVerificationJob } from "~/server/jobs/domain-verification-job";
 import { isCloud, isEmailCleanupEnabled } from "~/utils/common";
 
 let initialized = false;
@@ -26,7 +25,18 @@ export async function register() {
     }
 
     if (process.env.REDIS_URL) {
+      const { initDomainVerificationJob } = await import(
+        "~/server/jobs/domain-verification-job"
+      );
+
       await initDomainVerificationJob();
+
+      // Deletes finished webhook calls older than 30 days, in small batches,
+      // nightly. Cloud only: self-hosted installs keep their history until
+      // there's a setting to opt in.
+      if (isCloud()) {
+        await import("~/server/jobs/webhook-cleanup-job");
+      }
     }
 
     if (isEmailCleanupEnabled()) {

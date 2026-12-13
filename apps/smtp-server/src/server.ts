@@ -2,9 +2,11 @@ import { SMTPServer, SMTPServerOptions, SMTPServerSession } from "smtp-server";
 import { Readable } from "stream";
 import dotenv from "dotenv";
 import { simpleParser } from "mailparser";
-import { readFileSync, watch, FSWatcher } from "fs";
+import { readFileSync } from "fs";
 import { extractForwardedHeaders } from "./email-headers";
 import { resolveRecipients } from "./recipients";
+import { sendEmailToUseSend } from "./relay";
+import { TlsReloader, parseReloadInterval } from "./tls-reloader";
 
 dotenv.config();
 
@@ -17,48 +19,6 @@ const SSL_KEY_PATH =
   process.env.USESEND_API_KEY_PATH ?? process.env.UNSEND_API_KEY_PATH;
 const SSL_CERT_PATH =
   process.env.USESEND_API_CERT_PATH ?? process.env.UNSEND_API_CERT_PATH;
-
-async function sendEmailToUseSend(emailData: any, apiKey: string) {
-  try {
-    const apiEndpoint = "/api/v1/emails";
-    const url = new URL(apiEndpoint, BASE_URL); // Combine base URL with endpoint
-    console.log("Sending email to useSend API at:", url.href); // Debug statement
-
-    const emailDataText = JSON.stringify(emailData);
-
-    const response = await fetch(url.href, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: emailDataText,
-    });
-
-    if (!response.ok) {
-      const errorData = await response.text();
-      console.error(
-        "useSend API error response: error:",
-        JSON.stringify(errorData, null, 4),
-        `\nemail data: ${emailDataText}`,
-      );
-      throw new Error(
-        `Failed to send email: ${errorData || "Unknown error from server"}`,
-      );
-    }
-
-    const responseData = await response.json();
-    console.log("useSend API response:", responseData);
-  } catch (error) {
-    if (error instanceof Error) {
-      console.error("Error message:", error.message);
-      throw new Error(`Failed to send email: ${error.message}`);
-    } else {
-      console.error("Unexpected error:", error);
-      throw new Error("Failed to send email: Unexpected error occurred");
-    }
-  }
-}
 
 function loadCertificates(): { key?: Buffer; cert?: Buffer } {
   return {
@@ -78,10 +38,9 @@ const serverOptions: SMTPServerOptions = {
     session: SMTPServerSession,
     callback: (error?: Error) => void,
   ) {
-    console.log("Receiving email data..."); // Debug statement
     simpleParser(stream, (err, parsed) => {
       if (err) {
-        console.error("Failed to parse email data:", err.message);
+        console.error("Failed to parse email data");
         return callback(err);
       }
 
@@ -117,13 +76,12 @@ const serverOptions: SMTPServerOptions = {
             : undefined,
       };
 
-      sendEmailToUseSend(emailObject, session.user)
-        .then(() => callback())
-        .then(() => console.log("Email sent successfully to: ", emailObject.to))
-        .catch((error) => {
-          console.error("Failed to send email:", error.message);
-          callback(error);
-        });
+      sendEmailToUseSend(
+        emailObject,
+        session.user,
+        BASE_URL,
+        session.envelope.rcptTo.length,
+      ).then(() => callback(), callback);
     });
   },
   onAuth(auth, session: any, callback: (error?: Error, user?: any) => void) {
@@ -140,7 +98,7 @@ const serverOptions: SMTPServerOptions = {
 
 function startServers() {
   const servers: SMTPServer[] = [];
-  const watchers: FSWatcher[] = [];
+  let tlsReloader: TlsReloader | undefined;
 
   if (SSL_KEY_PATH && SSL_CERT_PATH) {
     // Implicit SSL/TLS for ports 465 and 2465
@@ -176,31 +134,32 @@ function startServers() {
     servers.push(server);
   });
 
-  if (SSL_KEY_PATH && SSL_CERT_PATH) {
-    const reloadCertificates = () => {
-      try {
-        const { key, cert } = loadCertificates();
-        if (key && cert) {
-          servers.forEach((srv) => srv.updateSecureContext({ key, cert }));
-          console.log("TLS certificates reloaded");
-        }
-      } catch (err) {
-        console.error("Failed to reload TLS certificates", err);
-      }
-    };
-
-    [SSL_KEY_PATH, SSL_CERT_PATH].forEach((file) => {
-      watchers.push(watch(file, { persistent: false }, reloadCertificates));
+  if (
+    SSL_KEY_PATH &&
+    SSL_CERT_PATH &&
+    initialCerts.key &&
+    initialCerts.cert
+  ) {
+    // Poll instead of fs.watch: certbot swaps symlinks on renewal, which
+    // inotify does not see. updateSecureContext() rebuilds the context used by
+    // both implicit TLS and STARTTLS upgrades, so new connections pick it up.
+    tlsReloader = new TlsReloader({
+      keyPath: SSL_KEY_PATH,
+      certPath: SSL_CERT_PATH,
+      initial: { key: initialCerts.key, cert: initialCerts.cert },
+      servers,
+      intervalMs: parseReloadInterval(process.env.TLS_RELOAD_INTERVAL_MS),
     });
+    tlsReloader.start();
   }
-  return { servers, watchers };
+  return { servers, tlsReloader };
 }
 
-const { servers, watchers } = startServers();
+const { servers, tlsReloader } = startServers();
 
 function shutdown() {
   console.log("Shutting down SMTP server...");
-  watchers.forEach((w) => w.close());
+  tlsReloader?.stop();
   servers.forEach((s) => s.close());
   process.exit(0);
 }

@@ -22,6 +22,7 @@ import { formatDistanceToNow } from "date-fns";
 
 import { api } from "~/trpc/react";
 import { isCloud } from "~/utils/common";
+import { PendingApplications } from "./PendingApplications";
 import type { AppRouter } from "~/server/api/root";
 import type { inferRouterOutputs } from "@trpc/server";
 
@@ -81,6 +82,8 @@ export default function AdminWaitlistPage() {
   const rejectWaitlist = api.admin.rejectWaitlistUser.useMutation({
     onSuccess: () => {
       toast.success("Rejection email sent");
+      // Refresh so the application shows as rejected.
+      if (userResult?.email) findUser.mutate({ email: userResult.email });
     },
     onError: (error) => {
       toast.error(error.message ?? "Unable to send rejection email");
@@ -95,7 +98,13 @@ export default function AdminWaitlistPage() {
 
   const handleToggle = (checked: boolean) => {
     if (!userResult) return;
-    updateWaitlist.mutate({ userId: userResult.id, isWaitlisted: checked });
+    // A deliberate switch on the person you looked up, so it may override a
+    // rejection.
+    updateWaitlist.mutate({
+      userId: userResult.id,
+      isWaitlisted: checked,
+      overrideRejection: true,
+    });
   };
 
   const handleReject = () => {
@@ -113,9 +122,21 @@ export default function AdminWaitlistPage() {
 
   return (
     <div className="space-y-6">
+      <PendingApplications
+        onDecided={(userId) => {
+          if (userResult?.id === userId && userResult.email) {
+            findUser.mutate({ email: userResult.email });
+          }
+        }}
+      />
+
       <div className="rounded-lg border p-6 shadow-sm">
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4" noValidate>
+          <form
+            onSubmit={form.handleSubmit(onSubmit)}
+            className="space-y-4"
+            noValidate
+          >
             <FormField
               control={form.control}
               name="email"
@@ -160,7 +181,9 @@ export default function AdminWaitlistPage() {
               <p className="text-sm text-muted-foreground">Email</p>
               <p className="text-base font-medium">{userResult.email}</p>
             </div>
-            <Badge variant={userResult.isWaitlisted ? "destructive" : "outline"}>
+            <Badge
+              variant={userResult.isWaitlisted ? "destructive" : "outline"}
+            >
               {userResult.isWaitlisted ? "Waitlisted" : "Active"}
             </Badge>
           </div>
@@ -178,6 +201,69 @@ export default function AdminWaitlistPage() {
                 })}
               </p>
             </div>
+          </div>
+
+          <div className="space-y-3 border-t pt-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-medium">Application</p>
+              {userResult.waitlistApplication ? (
+                <Badge variant="outline">
+                  {userResult.waitlistApplication.status.toLowerCase()} ·
+                  updated{" "}
+                  {formatDistanceToNow(
+                    new Date(userResult.waitlistApplication.updatedAt),
+                    { addSuffix: true },
+                  )}
+                </Badge>
+              ) : null}
+            </div>
+            {userResult.waitlistApplication ? (
+              <dl className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <dt className="text-muted-foreground">Website</dt>
+                  <dd>
+                    <a
+                      href={userResult.waitlistApplication.website}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="underline"
+                    >
+                      {userResult.waitlistApplication.website}
+                    </a>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Email types</dt>
+                  <dd className="capitalize">
+                    {userResult.waitlistApplication.emailTypes.join(", ")}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Volume</dt>
+                  <dd className="whitespace-pre-wrap">
+                    {userResult.waitlistApplication.emailVolume}
+                  </dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-muted-foreground">
+                    How people join their list
+                  </dt>
+                  <dd className="whitespace-pre-wrap">
+                    {userResult.waitlistApplication.listSource}
+                  </dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-muted-foreground">What they'll send</dt>
+                  <dd className="whitespace-pre-wrap">
+                    {userResult.waitlistApplication.description}
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="text-muted-foreground">
+                No application yet. They haven't filled in the waitlist form.
+              </p>
+            )}
           </div>
 
           <div className="space-y-4 border-t pt-4">
@@ -204,7 +290,8 @@ export default function AdminWaitlistPage() {
               <div>
                 <p className="text-sm font-medium">Reject waitlist request</p>
                 <p className="text-sm text-muted-foreground">
-                  Send the applicant a rejection email without changing their waitlist status.
+                  Send the applicant a rejection email and mark their
+                  application rejected. They stay on the waitlist.
                 </p>
               </div>
               <Button
