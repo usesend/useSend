@@ -60,6 +60,7 @@
     "framer-motion": "^12.9.2",
     "hono": "^4.13.18",
     "html-to-text": "^9.0.5",
+    "htmlparser2": "^10.1.0",
     "ioredis": "5.10.1",
     "jsx-email": "^2.8.4",
     "lucide-react": "^0.503.0",

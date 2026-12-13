@@ -21,7 +21,7 @@ import {
   unsubscribeContact,
   updateCampaignAnalytics,
 } from "./campaign-service";
-import { env } from "~/env";
+import { isUnsubscribeLink } from "~/server/utils/unsubscribe-link";
 import { getRedis, BULL_PREFIX } from "../redis";
 import { Queue, Worker } from "bullmq";
 import {
@@ -114,6 +114,16 @@ export async function parseSesHook(data: SesEvent) {
   if (
     email.latestStatus === mailStatus &&
     mailStatus === EmailStatus.DELIVERY_DELAYED
+  ) {
+    return true;
+  }
+
+  // Older campaign messages can still produce SES clicks on opt-out links.
+  // Recording a CLICKED event here would consume the first real click.
+  if (
+    email.campaignId &&
+    mailStatus === EmailStatus.CLICKED &&
+    isUnsubscribeLink(data.click?.link)
   ) {
     return true;
   }
@@ -333,25 +343,20 @@ export async function parseSesHook(data: SesEvent) {
   }
 
   if (email.campaignId) {
-    if (
-      mailStatus !== "CLICKED" ||
-      !(mailData as SesClick).link.startsWith(`${env.NEXTAUTH_URL}/unsubscribe`)
-    ) {
-      await checkUnsubscribe({
-        contactId: email.contactId!,
-        campaignId: email.campaignId,
-        teamId: email.teamId,
-        event: mailStatus,
-        mailData: data,
-      });
+    await checkUnsubscribe({
+      contactId: email.contactId!,
+      campaignId: email.campaignId,
+      teamId: email.teamId,
+      event: mailStatus,
+      mailData: data,
+    });
 
-      if (!existingMailEvent) {
-        await updateCampaignAnalytics(
-          email.campaignId,
-          mailStatus,
-          countsAsHardBounce,
-        );
-      }
+    if (!existingMailEvent) {
+      await updateCampaignAnalytics(
+        email.campaignId,
+        mailStatus,
+        countsAsHardBounce,
+      );
     }
   }
 

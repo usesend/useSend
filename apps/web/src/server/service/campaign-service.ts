@@ -1,6 +1,7 @@
 import { EmailRenderer } from "@usesend/email-editor/src/renderer";
 import { db } from "../db";
 import { createHash } from "crypto";
+import { createUnsubscribeUrl } from "~/server/utils/unsubscribe-link";
 import { isIP } from "node:net";
 import { env } from "~/env";
 import {
@@ -1050,23 +1051,11 @@ export async function adminReleaseCampaign(campaignId: string, actor: string) {
 }
 
 export function createUnsubUrl(contactId: string, campaignId: string) {
-  const unsubId = `${contactId}-${campaignId}`;
-
-  const unsubHash = createHash("sha256")
-    .update(`${unsubId}-${env.NEXTAUTH_SECRET}`)
-    .digest("hex");
-
-  return `${env.NEXTAUTH_URL}/unsubscribe?id=${unsubId}&hash=${unsubHash}`;
+  return createUnsubscribeUrl(`${contactId}-${campaignId}`);
 }
 
 export function createOneClickUnsubUrl(contactId: string, campaignId: string) {
-  const unsubId = `${contactId}-${campaignId}`;
-
-  const unsubHash = createHash("sha256")
-    .update(`${unsubId}-${env.NEXTAUTH_SECRET}`)
-    .digest("hex");
-
-  return `${env.NEXTAUTH_URL}/api/unsubscribe-oneclick?id=${unsubId}&hash=${unsubHash}`;
+  return createUnsubscribeUrl(`${contactId}-${campaignId}`, true);
 }
 
 function verifyUnsubscribeLink(id: string, hash: string) {
