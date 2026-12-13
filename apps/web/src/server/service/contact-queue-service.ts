@@ -104,19 +104,22 @@ async function processContactJob(job: ContactJob) {
   const { contactBookId, contact, teamId } = job.data;
 
   logger.info(
-    { contactEmail: contact.email, contactBookId },
+    { contactBookId },
     "[ContactQueueService]: Processing contact job",
   );
 
   try {
     await addOrUpdateContact(contactBookId, contact, teamId);
     logger.info(
-      { contactEmail: contact.email },
+      { contactBookId },
       "[ContactQueueService]: Successfully processed contact job",
     );
   } catch (error) {
     logger.error(
-      { contactEmail: contact.email, error },
+      {
+        contactBookId,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      },
       "[ContactQueueService]: Failed to process contact job",
     );
     throw error;

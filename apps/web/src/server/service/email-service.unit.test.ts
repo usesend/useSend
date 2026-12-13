@@ -191,6 +191,22 @@ describe("email-service templates", () => {
       });
     });
 
+    it("keeps malformed template content out of errors logged by the API", async () => {
+      mockDb.template.findUnique.mockResolvedValueOnce({
+        ...templates[0],
+        content: "private@example.com",
+      });
+
+      await expect(
+        sendEmail({
+          to: "user@example.com",
+          from: "hello@example.com",
+          templateId: "tpl_team_1",
+          teamId: 1,
+        }),
+      ).rejects.toThrow(/^Invalid template content JSON$/);
+    });
+
     it("rejects a template that belongs to another team", async () => {
       const promise = sendEmail({
         to: "user@example.com",

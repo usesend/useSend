@@ -1,9 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DomainStatus, type Domain } from "@prisma/client";
+import {
+  createDomain as addDomain,
+  deleteDomain,
+  DOMAIN_UNVERIFIED_RECHECK_MS,
+  DOMAIN_VERIFIED_RECHECK_MS,
+  isDomainVerificationDue,
+  refreshDomainVerification,
+  validateApiKeyDomainAccess,
+  validateDomainFromEmail,
+} from "~/server/service/domain-service";
 
 const {
   mockDb,
   mockGetDomainIdentity,
+  mockAddDomain,
+  mockDeleteDomain,
+  mockIsSelfHosted,
+  mockGetSetting,
+  mockCheckDomainLimit,
   mockWebhookEmit,
   mockRedis,
   mockSendMail,
@@ -13,15 +28,24 @@ const {
 } = vi.hoisted(() => ({
   mockDb: {
     domain: {
+      create: vi.fn(),
+      delete: vi.fn(),
       update: vi.fn(),
       findUnique: vi.fn(),
       findFirst: vi.fn(),
     },
+    apiKey: { deleteMany: vi.fn() },
+    $transaction: vi.fn((operations) => Promise.all(operations)),
     teamUser: {
       findMany: vi.fn(),
     },
   },
   mockGetDomainIdentity: vi.fn(),
+  mockAddDomain: vi.fn(),
+  mockDeleteDomain: vi.fn(),
+  mockIsSelfHosted: vi.fn(),
+  mockGetSetting: vi.fn(),
+  mockCheckDomainLimit: vi.fn(),
   mockWebhookEmit: vi.fn(),
   mockRedis: {
     mget: vi.fn(),
@@ -52,6 +76,8 @@ vi.mock("~/server/db", () => ({
 
 vi.mock("~/server/aws/ses", () => ({
   getDomainIdentity: mockGetDomainIdentity,
+  addDomain: mockAddDomain,
+  deleteDomain: mockDeleteDomain,
 }));
 
 vi.mock("~/server/service/webhook-service", () => ({
@@ -80,14 +106,20 @@ vi.mock("~/server/email-templates", () => ({
   renderDomainVerificationStatusEmail: mockRenderDomainVerificationStatusEmail,
 }));
 
-import {
-  DOMAIN_UNVERIFIED_RECHECK_MS,
-  DOMAIN_VERIFIED_RECHECK_MS,
-  isDomainVerificationDue,
-  refreshDomainVerification,
-  validateApiKeyDomainAccess,
-  validateDomainFromEmail,
-} from "~/server/service/domain-service";
+vi.mock("~/utils/common", () => ({ isSelfHosted: mockIsSelfHosted }));
+
+vi.mock("~/server/service/ses-settings-service", () => ({
+  SesSettingsService: { getSetting: mockGetSetting },
+}));
+
+vi.mock("~/server/service/limit-service", () => ({
+  LimitService: { checkDomainLimit: mockCheckDomainLimit },
+}));
+
+vi.mock("~/server/service/plan-limit-lock", () => ({
+  withPlanLimitLock: (_team: number, _kind: string, run: () => unknown) =>
+    run(),
+}));
 
 function createDomain(overrides: Partial<Domain> = {}): Domain {
   return {
@@ -99,6 +131,7 @@ function createDomain(overrides: Partial<Domain> = {}): Domain {
     clickTracking: false,
     openTracking: false,
     publicKey: "public-key",
+    externalSesIdentity: false,
     dkimSelector: "usesend",
     dkimStatus: DomainStatus.NOT_STARTED,
     spfDetails: DomainStatus.NOT_STARTED,
@@ -146,6 +179,34 @@ describe("domain-service", () => {
       },
     );
   });
+
+  it.each([true, false])(
+    "refreshes an imported identity without requiring custom MAIL FROM (verified: %s)",
+    async (verified) => {
+      const domain = createDomain({
+        externalSesIdentity: true,
+        status: DomainStatus.SUCCESS,
+      });
+      mockRedis.mget.mockResolvedValue([null, null, null]);
+      mockGetDomainIdentity.mockResolvedValue({
+        VerificationStatus: DomainStatus.SUCCESS,
+        VerifiedForSendingStatus: verified,
+      });
+      mockDb.domain.update.mockImplementation(({ data }) => ({
+        ...domain,
+        ...data,
+      }));
+
+      const result = await refreshDomainVerification(domain);
+      expect(result).toMatchObject({
+        status: verified ? DomainStatus.SUCCESS : DomainStatus.FAILED,
+        isVerifying: false,
+        dnsRecords: [],
+        hasEverVerified: true,
+      });
+      expect(await isDomainVerificationDue(result)).toBe(true);
+    },
+  );
 
   it("sends success status emails to all team members when a new domain becomes verified", async () => {
     const domain = createDomain();
@@ -494,6 +555,114 @@ describe("domain-service", () => {
           apiKey,
         ),
       ).rejects.toThrow("Domain: a-corp.test of from email is wrong");
+    });
+  });
+});
+
+describe("importing an existing SES identity", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsSelfHosted.mockReturnValue(true);
+    mockGetSetting.mockResolvedValue({ region: "us-west-2" });
+    mockCheckDomainLimit.mockResolvedValue({ isLimitReached: false });
+    mockDb.domain.findFirst.mockResolvedValue(null);
+    mockDb.domain.create.mockImplementation(({ data }) => createDomain(data));
+  });
+
+  it("reads identity status and creates a local domain without changing SES", async () => {
+    mockGetDomainIdentity.mockResolvedValue({
+      IdentityType: "DOMAIN",
+      VerifiedForSendingStatus: true,
+      DkimAttributes: { Status: "SUCCESS" },
+      MailFromAttributes: {
+        MailFromDomain: "bounce.example.com",
+        MailFromDomainStatus: "SUCCESS",
+      },
+    });
+
+    const domain = await addDomain(
+      7,
+      "Example.COM",
+      "us-west-2",
+      undefined,
+      true,
+    );
+
+    expect(mockGetDomainIdentity).toHaveBeenCalledWith(
+      "example.com",
+      "us-west-2",
+    );
+    expect(mockAddDomain).not.toHaveBeenCalled();
+    expect(mockDb.domain.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        name: "example.com",
+        externalSesIdentity: true,
+        status: DomainStatus.SUCCESS,
+        dkimStatus: "SUCCESS",
+        spfDetails: "SUCCESS",
+        publicKey: "",
+        dkimSelector: null,
+      }),
+    });
+    expect(domain.dnsRecords).toEqual([]);
+  });
+
+  it.each([
+    { IdentityType: "DOMAIN", VerifiedForSendingStatus: false },
+    { IdentityType: "EMAIL_ADDRESS", VerifiedForSendingStatus: true },
+  ])(
+    "rejects an identity other than a verified domain: %o",
+    async (identity) => {
+      mockGetDomainIdentity.mockResolvedValue(identity);
+
+      await expect(
+        addDomain(7, "example.com", "us-west-2", undefined, true),
+      ).rejects.toThrow("SES has not verified");
+      expect(mockDb.domain.create).not.toHaveBeenCalled();
+      expect(mockAddDomain).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a domain already registered to any team, ignoring case", async () => {
+    mockDb.domain.findFirst.mockResolvedValue({ id: 99 });
+    await expect(
+      addDomain(7, "Example.com", "us-west-2", undefined, true),
+    ).rejects.toThrow("already registered");
+    expect(mockDb.domain.findFirst).toHaveBeenCalledWith({
+      where: { name: { equals: "example.com", mode: "insensitive" } },
+      select: { id: true },
+    });
+    expect(mockGetDomainIdentity).not.toHaveBeenCalled();
+    expect(mockDb.domain.create).not.toHaveBeenCalled();
+  });
+
+  it("keeps ordinary creation on the fresh-key path even if SES reports a duplicate", async () => {
+    mockIsSelfHosted.mockReturnValue(false);
+    mockAddDomain.mockRejectedValueOnce(new Error("AlreadyExistsException"));
+    await expect(
+      addDomain(7, "example.com", "us-west-2", "tenant"),
+    ).rejects.toThrow("AlreadyExistsException");
+    expect(mockGetDomainIdentity).not.toHaveBeenCalled();
+    expect(mockDb.domain.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects importing a shared identity into an SES tenant", async () => {
+    await expect(
+      addDomain(7, "example.com", "us-west-2", "tenant", true),
+    ).rejects.toThrow("without SES tenant isolation");
+    expect(mockGetDomainIdentity).not.toHaveBeenCalled();
+  });
+
+  it("deletes the local domain and its API keys without deleting the SES identity", async () => {
+    const domain = createDomain({ externalSesIdentity: true });
+    mockDb.domain.findUnique.mockResolvedValue(domain);
+    mockDb.domain.delete.mockResolvedValue(domain);
+
+    await expect(deleteDomain(domain.id)).resolves.toEqual(domain);
+
+    expect(mockDeleteDomain).not.toHaveBeenCalled();
+    expect(mockDb.apiKey.deleteMany).toHaveBeenCalledWith({
+      where: { domainId: domain.id },
     });
   });
 });

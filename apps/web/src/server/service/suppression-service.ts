@@ -58,7 +58,6 @@ export class SuppressionService {
 
       logger.info(
         {
-          email,
           teamId,
           reason,
           source,
@@ -71,11 +70,10 @@ export class SuppressionService {
     } catch (error) {
       logger.error(
         {
-          email,
           teamId,
           reason,
           source,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to add email to suppression list"
       );
@@ -108,9 +106,8 @@ export class SuppressionService {
     } catch (error) {
       logger.error(
         {
-          email,
           teamId,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to check email suppression status"
       );
@@ -151,7 +148,6 @@ export class SuppressionService {
         if (failures.length > 0) {
           logger.warn(
             {
-              email: normalizedEmail,
               teamId,
               failedRegions: failures.length,
               totalRegions: uniqueRegions.length,
@@ -164,9 +160,8 @@ export class SuppressionService {
       // AWS SES cleanup failure should not block local DB deletion
       logger.error(
         {
-          email: normalizedEmail,
           teamId,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to cleanup AWS SES suppression (continuing with local deletion)"
       );
@@ -185,7 +180,6 @@ export class SuppressionService {
 
       logger.info(
         {
-          email: normalizedEmail,
           teamId,
           suppressionId: deleted.id,
         },
@@ -199,7 +193,6 @@ export class SuppressionService {
       ) {
         logger.debug(
           {
-            email: normalizedEmail,
             teamId,
           },
           "Attempted to remove non-existent suppression - already not suppressed"
@@ -209,9 +202,8 @@ export class SuppressionService {
 
       logger.error(
         {
-          email: normalizedEmail,
           teamId,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to remove email from suppression list"
       );
@@ -273,9 +265,9 @@ export class SuppressionService {
           teamId,
           page,
           limit,
-          search,
+          hasSearch: Boolean(search),
           reason,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to get suppression list"
       );
@@ -337,7 +329,7 @@ export class SuppressionService {
         {
           originalCount: emails.length,
           uniqueCount: uniqueEmails.length,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to add multiple emails to suppression list"
       );
@@ -377,7 +369,7 @@ export class SuppressionService {
       logger.error(
         {
           teamId,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to get suppression stats"
       );
@@ -426,7 +418,7 @@ export class SuppressionService {
         {
           emailCount: emails.length,
           teamId,
-          error: error instanceof Error ? error.message : "Unknown error",
+          errorName: error instanceof Error ? error.name : "UnknownError",
         },
         "Failed to check multiple emails for suppression"
       );

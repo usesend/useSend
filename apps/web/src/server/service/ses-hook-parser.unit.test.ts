@@ -1,5 +1,7 @@
 import { EmailStatus } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { logger } from "~/server/logger/log";
+import { parseSesHook } from "~/server/service/ses-hook-parser";
 import type { SesEvent } from "~/types/aws-types";
 
 const {
@@ -93,8 +95,6 @@ vi.mock("~/server/logger/log", () => ({
   },
   withLogger: vi.fn(),
 }));
-
-import { parseSesHook } from "~/server/service/ses-hook-parser";
 
 const email = {
   id: "email_1",
@@ -335,5 +335,51 @@ describe("parseSesHook sending rules", () => {
     await parseSesHook(buildEvent("Open"));
 
     expect(mockCheckSendingHealth).not.toHaveBeenCalled();
+  });
+
+  it("logs only message metadata instead of raw SES payloads when an email record is not found", async () => {
+    mockDb.email.findUnique.mockResolvedValue(null);
+    const event = {
+      ...buildEvent("Open"),
+      eventType: "Delivery",
+      delivery: {
+        timestamp: "2026-07-13T01:00:00.000Z",
+        processingTimeMillis: 100,
+        recipients: ["recipient@example.com"],
+        smtpResponse: "250 OK",
+        reportingMTA: "a1-1.smtp-out.amazonses.com",
+      },
+    } as SesEvent;
+
+    const ok = await parseSesHook(event);
+
+    expect(ok).toBe(false);
+    expect(logger.error).toHaveBeenCalledWith(
+      {
+        eventType: "Delivery",
+        sesEmailId: event.mail.messageId,
+        mailStatus: EmailStatus.DELIVERED,
+      },
+      "Email not found",
+    );
+    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
+      "recipient@example.com",
+    );
+  });
+
+  it("logs recipient counts instead of raw recipient addresses on hard bounce suppression", async () => {
+    await parseSesHook(bounceEvent("550 5.1.1 user unknown"));
+
+    expect(logger.info).toHaveBeenCalledWith(
+      {
+        emailId: email.id,
+        recipientCount: 1,
+        reason: "HARD_BOUNCE",
+      },
+      "Added emails to suppression list due to bounce/complaint",
+    );
+    expect(JSON.stringify(vi.mocked(logger.info).mock.calls)).not.toContain(
+      "recipient@example.com",
+    );
   });
 });
