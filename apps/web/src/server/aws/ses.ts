@@ -263,7 +263,7 @@ export async function sendRawEmail({
       from: { name: parsedFrom.name, address: parsedFrom.address },
       to,
       subject,
-      html: html ? addSesNoTrackToUnsubscribeLinks(html) : html,
+      html: isBulk && html ? addSesNoTrackToUnsubscribeLinks(html) : html,
       attachments: attachments?.map((attachment) => ({
         filename: attachment.filename,
         content: attachment.content,

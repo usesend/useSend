@@ -1,6 +1,7 @@
 import { SendEmailCommand, SESv2Client } from "@aws-sdk/client-sesv2";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sendRawEmail } from "~/server/aws/ses";
+import { createUnsubscribeUrl } from "~/server/utils/unsubscribe-link";
 
 function unfold(raw: string) {
   return raw.replace(/\r\n[ \t]+/g, " ");
@@ -102,19 +103,26 @@ describe("sendRawEmail", () => {
   });
 
   it("opts out the body link without changing the one-click headers", async () => {
+    const link = createUnsubscribeUrl("contact-campaign");
+    const oneClick = createUnsubscribeUrl("contact-campaign", true);
     const { raw } = await buildRawMessage({
-      html: '<a href="https://app.usesend.test/unsubscribe?id=abc">Leave</a>',
-      unsubUrl: "https://app.usesend.test/api/unsubscribe-oneclick?id=abc",
+      html: `<a href="${link}">Leave</a>`,
+      unsubUrl: oneClick,
     });
-    expect(raw).toContain(
-      '<a ses:no-track href="https://app.usesend.test/unsubscribe?id=abc">',
-    );
-    expect(unfold(raw)).toContain(
-      "List-Unsubscribe: <https://app.usesend.test/api/unsubscribe-oneclick?id=abc>",
-    );
+    expect(raw).toContain("<a ses:no-track href=");
+    expect(unfold(raw)).toContain(`List-Unsubscribe: <${oneClick}>`);
     expect(unfold(raw)).toContain(
       "List-Unsubscribe-Post: List-Unsubscribe=One-Click",
     );
+  });
+
+  it("leaves the same link untouched in transactional mail", async () => {
+    const link = createUnsubscribeUrl("contact-campaign");
+    const { raw } = await buildRawMessage({
+      isBulk: false,
+      html: `<a href="${link}">Leave</a>`,
+    });
+    expect(raw).not.toContain("ses:no-track");
   });
 
   it("includes text, html and attachment parts", async () => {

@@ -1,22 +1,26 @@
-/** Recognize opt-out destinations across origins, not articles or referral tags mentioning unsubscribe. */
+import { createHash } from "crypto";
+import { env } from "~/env";
+
+export function createUnsubscribeUrl(id: string, oneClick = false): string {
+  const path = oneClick ? "/api/unsubscribe-oneclick" : "/unsubscribe";
+  const hash = createHash("sha256")
+    .update(`${id}-${env.NEXTAUTH_SECRET}`)
+    .digest("hex");
+  return `${env.NEXTAUTH_URL}${path}?id=${id}&hash=${hash}`;
+}
+
+/** Only exempt the exact signed URLs generated for campaign messages. */
 export function isUnsubscribeLink(link: string | undefined): boolean {
-  if (!link || !/unsubscribe/i.test(link)) {
+  if (!link?.includes("unsubscribe")) {
     return false;
   }
   try {
-    const url = new URL(link, "https://example.invalid");
-    if (url.protocol !== "https:" && url.protocol !== "http:") return false;
-    if (/\/unsubscribe(?:-oneclick)?(?:\/|$)/i.test(url.pathname)) return true;
-
-    for (const [key, value] of url.searchParams) {
-      if (
-        /^unsubscribe$/i.test(key) ||
-        (/^action$/i.test(key) && /^unsubscribe$/i.test(value))
-      ) {
-        return true;
-      }
-    }
-    return false;
+    const id = new URL(link).searchParams.get("id");
+    if (!id || !/^[^-]+-[^-]/.test(id)) return false;
+    return (
+      link === createUnsubscribeUrl(id) ||
+      link === createUnsubscribeUrl(id, true)
+    );
   } catch {
     return false;
   }

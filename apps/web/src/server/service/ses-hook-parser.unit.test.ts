@@ -2,6 +2,7 @@ import { EmailStatus } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { logger } from "~/server/logger/log";
 import { parseSesHook } from "~/server/service/ses-hook-parser";
+import { createUnsubscribeUrl } from "~/server/utils/unsubscribe-link";
 import type { SesEvent } from "~/types/aws-types";
 
 const {
@@ -44,6 +45,7 @@ vi.mock("~/server/db", () => ({
 vi.mock("~/env", () => ({
   env: {
     NEXTAUTH_URL: "https://usesend.example",
+    NEXTAUTH_SECRET: "test-secret",
   },
 }));
 
@@ -168,22 +170,50 @@ describe("parseSesHook dashboard engagement usage", () => {
     mockWebhookEmit.mockResolvedValue(undefined);
   });
 
-  it.each([
-    ["https://branded.example.com/Unsubscribe?id=abc", 0],
-    ["https://usesend.example/unsubscribe?id=abc", 0],
-    ["/api/unsubscribe-oneclick?id=abc", 0],
-    ["https://example.com/preferences?action=unsubscribe", 0],
-    ["https://example.com/blog/how-to-unsubscribe?ref=unsubscribe-guide", 1],
-  ] as const)("handles campaign engagement for %s", async (link, count) => {
-    mockDb.email.findUnique.mockResolvedValue({
-      ...email,
-      campaignId: "camp_1",
-    });
-    mockDb.emailEvent.findFirst.mockResolvedValue(null);
-    const event = buildEvent("Click");
-    event.click!.link = link;
-    await parseSesHook(event);
-    expect(mockUpdateCampaignAnalytics).toHaveBeenCalledTimes(count);
+  it.each([false, true])(
+    "counts the first real click after an opt-out (oneClick=%s)",
+    async (oneClick) => {
+      mockDb.email.findUnique.mockResolvedValue({
+        ...email,
+        campaignId: "camp_1",
+        contactId: "contact_1",
+      });
+      const optOut = buildEvent("Click");
+      optOut.click!.link = createUnsubscribeUrl("contact_1-camp_1", oneClick);
+      expect(await parseSesHook(optOut)).toBe(true);
+      expect(mockDb.emailEvent.findFirst).not.toHaveBeenCalled();
+      expect(mockDb.emailEvent.create).not.toHaveBeenCalled();
+      expect(mockDb.$executeRaw).not.toHaveBeenCalled();
+      expect(mockDb.dailyEmailUsage.upsert).not.toHaveBeenCalled();
+      expect(mockUpdateCampaignAnalytics).not.toHaveBeenCalled();
+      expect(mockWebhookEmit).not.toHaveBeenCalled();
+
+      mockDb.emailEvent.findFirst.mockResolvedValueOnce(null);
+      const realClick = buildEvent("Click");
+      realClick.click!.link = "https://example.com/pricing";
+      await parseSesHook(realClick);
+      expect(mockDb.emailEvent.create).toHaveBeenCalledTimes(1);
+      expect(mockUpdateCampaignAnalytics).toHaveBeenCalledTimes(1);
+      expect(mockUpdateCampaignAnalytics).toHaveBeenCalledWith(
+        "camp_1",
+        EmailStatus.CLICKED,
+        false,
+      );
+      expect(mockDb.dailyEmailUsage.upsert).toHaveBeenCalledTimes(1);
+      expect(mockDb.dailyEmailUsage.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          create: expect.objectContaining({ type: "MARKETING", clicked: 1 }),
+        }),
+      );
+    },
+  );
+
+  it("counts a transactional click even on a campaign opt-out URL", async () => {
+    mockDb.emailEvent.findFirst.mockResolvedValueOnce(null);
+    const click = buildEvent("Click");
+    click.click!.link = createUnsubscribeUrl("contact_1-camp_1");
+    await parseSesHook(click);
+    expect(mockDb.dailyEmailUsage.upsert).toHaveBeenCalledTimes(1);
   });
 
   it.each([

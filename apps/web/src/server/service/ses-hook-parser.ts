@@ -118,6 +118,16 @@ export async function parseSesHook(data: SesEvent) {
     return true;
   }
 
+  // Older campaign messages can still produce SES clicks on opt-out links.
+  // Recording a CLICKED event here would consume the first real click.
+  if (
+    email.campaignId &&
+    mailStatus === EmailStatus.CLICKED &&
+    isUnsubscribeLink(data.click?.link)
+  ) {
+    return true;
+  }
+
   const isEngagementEvent =
     mailStatus === EmailStatus.OPENED || mailStatus === EmailStatus.CLICKED;
   const existingMailEvent =
@@ -333,25 +343,20 @@ export async function parseSesHook(data: SesEvent) {
   }
 
   if (email.campaignId) {
-    if (
-      mailStatus !== "CLICKED" ||
-      !isUnsubscribeLink(data.click?.link)
-    ) {
-      await checkUnsubscribe({
-        contactId: email.contactId!,
-        campaignId: email.campaignId,
-        teamId: email.teamId,
-        event: mailStatus,
-        mailData: data,
-      });
+    await checkUnsubscribe({
+      contactId: email.contactId!,
+      campaignId: email.campaignId,
+      teamId: email.teamId,
+      event: mailStatus,
+      mailData: data,
+    });
 
-      if (!existingMailEvent) {
-        await updateCampaignAnalytics(
-          email.campaignId,
-          mailStatus,
-          countsAsHardBounce,
-        );
-      }
+    if (!existingMailEvent) {
+      await updateCampaignAnalytics(
+        email.campaignId,
+        mailStatus,
+        countsAsHardBounce,
+      );
     }
   }
 
