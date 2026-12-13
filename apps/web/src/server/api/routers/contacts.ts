@@ -11,6 +11,10 @@ import * as contactService from "~/server/service/contact-service";
 import * as contactBookService from "~/server/service/contact-book-service";
 import * as contactSegmentService from "~/server/service/contact-segment-service";
 import { contactSegmentDefinitionSchema } from "~/lib/contact-segments";
+import {
+  scanSegment,
+  countAudience,
+} from "~/server/service/contact-segment-filter";
 
 export const contactsRouter = createTRPCRouter({
   getContactBooks: teamProcedure
@@ -83,14 +87,9 @@ export const contactsRouter = createTRPCRouter({
       const page = input.page || 1;
       const limit = 30;
       const offset = (page - 1) * limit;
-      const segmentWhere = await contactSegmentService.getSegmentWhereInput(
-        contactBook.id,
-        input.segmentId,
-      );
 
       const whereConditions: Prisma.ContactFindManyArgs["where"] = {
         contactBookId: input.contactBookId,
-        ...(segmentWhere ?? {}),
         ...(input.subscribed !== undefined
           ? { subscribed: input.subscribed }
           : {}),
@@ -105,6 +104,18 @@ export const contactsRouter = createTRPCRouter({
           : {}),
       };
 
+      if (input.segmentId) {
+        const segment = await contactSegmentService.getSegmentForContactBook(
+          input.segmentId,
+          contactBook.id,
+        );
+        const { contacts, count } = await scanSegment(
+          whereConditions,
+          segment.filters,
+          { skip: offset, take: limit, countAll: true },
+        );
+        return { contacts, count, totalPage: Math.ceil(count / limit) };
+      }
       const countP = db.contact.count({ where: whereConditions });
 
       const contactsP = db.contact.findMany({
@@ -266,14 +277,8 @@ export const contactsRouter = createTRPCRouter({
       }),
     )
     .query(async ({ ctx: { db, contactBook }, input }) => {
-      const segmentWhere = await contactSegmentService.getSegmentWhereInput(
-        contactBook.id,
-        input.segmentId,
-      );
-
       const whereConditions: Prisma.ContactFindManyArgs["where"] = {
         contactBookId: input.contactBookId,
-        ...(segmentWhere ?? {}),
         ...(input.subscribed !== undefined
           ? { subscribed: input.subscribed }
           : {}),
@@ -288,6 +293,15 @@ export const contactsRouter = createTRPCRouter({
           : {}),
       };
 
+      if (input.segmentId) {
+        const segment = await contactSegmentService.getSegmentForContactBook(
+          input.segmentId,
+          contactBook.id,
+        );
+        return (
+          await scanSegment(whereConditions, segment.filters, { take: 100000 })
+        ).contacts;
+      }
       const contacts = await db.contact.findMany({
         where: whereConditions,
         select: {
@@ -311,6 +325,15 @@ export const contactsRouter = createTRPCRouter({
   listSegments: contactBookProcedure.query(async ({ ctx: { contactBook } }) => {
     return contactSegmentService.listSegments(contactBook.id);
   }),
+
+  previewSegment: contactBookProcedure
+    .input(z.object({ definition: contactSegmentDefinitionSchema }))
+    .query(async ({ ctx: { contactBook }, input }) => {
+      return countAudience(
+        { contactBookId: contactBook.id, subscribed: true },
+        input.definition,
+      );
+    }),
 
   createSegment: contactBookProcedure
     .input(

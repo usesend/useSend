@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { db } from "~/server/db";
-import { buildContactSegmentWhere } from "~/server/service/contact-segment-filter";
+import { scanSegment } from "~/server/service/contact-segment-filter";
 import { createTeamWithUser } from "~/test/factories/core";
 import {
   closeIntegrationConnections,
@@ -26,25 +26,19 @@ describe.skipIf(!integrationEnabled)("contact segments in PostgreSQL", () => {
       data: plans.map((plan, index) => ({
         email: `${index}@example.com`,
         contactBookId: book.id,
-        properties: plan === undefined ? {} : { plan },
+        properties: plan === undefined ? {} : { PlAn: plan },
         subscribed: index !== 5,
       })),
     });
     const matching = async (
       condition: Omit<ContactSegmentCondition, "field">,
     ) => {
-      const contacts = await db.contact.findMany({
-        where: {
-          contactBookId: book.id,
-          subscribed: true,
-          ...buildContactSegmentWhere({
-            conditions: [{ field: "plan", ...condition }],
-          }),
-        },
-        select: { email: true },
-        orderBy: { email: "asc" },
-      });
-      return contacts.map(({ email }) => email);
+      const { contacts } = await scanSegment(
+        { contactBookId: book.id, subscribed: true },
+        { conditions: [{ field: "plan", ...condition }] },
+        { take: 10 },
+      );
+      return contacts.map(({ email }) => email).sort();
     };
     expect(await matching({ operator: "isSet" })).toEqual([
       "3@example.com",

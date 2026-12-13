@@ -7,7 +7,6 @@ import {
   type ContactSegmentDefinition,
 } from "~/lib/contact-segments";
 import { db } from "~/server/db";
-import { buildContactSegmentWhere } from "~/server/service/contact-segment-filter";
 
 const snapshotSchema = z.object({
   name: z.string(),
@@ -83,22 +82,13 @@ export async function getSegmentForContactBook(
   return snapshotSchema.parse(segment);
 }
 
-export async function getSegmentWhereInput(
-  contactBookId: string,
-  segmentId?: string,
-) {
-  if (segmentId === undefined) return;
-  const segment = await getSegmentForContactBook(segmentId, contactBookId);
-  return buildContactSegmentWhere(segment.filters);
-}
-
 // Only drafts follow a live segment. Workers, retries and reschedules must
 // either use the original rules or fail closed, even if the segment is gone.
 export async function getCampaignSegment(campaign: Campaign) {
   if (campaign.segmentSnapshot != null)
     return snapshotSchema.parse(campaign.segmentSnapshot);
   if (campaign.contactSegmentId == null) return null;
-  if (campaign.status !== "DRAFT" || !campaign.contactBookId) {
+  if (campaign.status !== "DRAFT" || !campaign.segmentBookId) {
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Missing campaign segment snapshot",
@@ -106,6 +96,6 @@ export async function getCampaignSegment(campaign: Campaign) {
   }
   return getSegmentForContactBook(
     campaign.contactSegmentId,
-    campaign.contactBookId,
+    campaign.segmentBookId,
   );
 }

@@ -73,6 +73,7 @@ const { mockDb, mockTx, mockUpdateContactSubscription } = vi.hoisted(() => {
 });
 
 const {
+  mockSegmentAdd,
   mockQueueAdd,
   mockQueueGetJob,
   capturedBatchHandler,
@@ -85,10 +86,12 @@ const {
   mockReviewHoldFor: vi.fn(),
   mockAssertGuardMayAct: vi.fn(),
   mockEmailTeam: vi.fn(async () => undefined),
+  mockSegmentAdd: vi.fn(),
   mockQueueAdd: vi.fn(),
   mockQueueGetJob: vi.fn(),
   capturedBatchHandler: {
     handler: null as any,
+    segment: null as any,
   },
   mockCheckSuppressions: vi.fn(),
   mockQueueEmail: vi.fn(),
@@ -114,12 +117,18 @@ vi.mock("~/server/service/contact-service", () => ({
 
 vi.mock("bullmq", () => ({
   Queue: class {
-    add = mockQueueAdd;
+    add;
+    constructor(name: string) {
+      this.add =
+        name === "campaign-segment-batch" ? mockSegmentAdd : mockQueueAdd;
+    }
     getJob = mockQueueGetJob;
   },
   Worker: class {
     on = vi.fn();
     constructor(queueName: string, handler: any) {
+      if (queueName === "campaign-segment-batch")
+        capturedBatchHandler.segment = handler;
       if (queueName === "campaign-batch")
         capturedBatchHandler.handler = handler;
     }
@@ -291,6 +300,24 @@ describe("recordCampaignContactFailure", () => {
 describe("CampaignBatchService", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("only dispatches segments to the new queue, never to a legacy worker", async () => {
+    mockDb.campaign.findUnique.mockResolvedValue({
+      status: "SCHEDULED",
+      contactBookId: null,
+      segmentBookId: "book",
+      contactSegmentId: "paid",
+    });
+    mockQueueGetJob.mockResolvedValue(null);
+    await CampaignBatchService.queueBatch({ campaignId: "segment", teamId: 7 });
+    expect(mockSegmentAdd).toHaveBeenCalledTimes(1);
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+    await capturedBatchHandler.handler({
+      data: { campaignId: "segment", teamId: 7 },
+    });
+    expect(mockDb.campaign.updateMany).not.toHaveBeenCalled();
+    expect(mockDb.contact.findMany).not.toHaveBeenCalled();
   });
 
   it("queues batches with a BullMQ-safe custom job ID", async () => {
@@ -471,6 +498,8 @@ describe("scheduleCampaign", () => {
       ...(await mockDb.campaign.findUnique()),
       status: "DRAFT",
       contactSegmentId: "paid",
+      contactBookId: null,
+      segmentBookId: "book_1",
     });
     mockDb.contactSegment.findUnique.mockResolvedValue(null);
     await expect(
@@ -485,6 +514,8 @@ describe("scheduleCampaign", () => {
       ...(await mockDb.campaign.findUnique()),
       status: "DRAFT",
       contactSegmentId: "paid",
+      contactBookId: null,
+      segmentBookId: "book_1",
       domainId: 3,
       from: "news@example.com",
       subject: "News",
@@ -498,6 +529,9 @@ describe("scheduleCampaign", () => {
     const hold = new Date(Date.now() + 60_000);
     mockDb.campaign.findUnique.mockResolvedValue(draft);
     mockDb.contactSegment.findUnique.mockResolvedValue(segment);
+    mockDb.contact.findMany.mockResolvedValue([
+      { id: "one", properties: { Plan: "paid" } },
+    ]);
     mockReviewHoldFor.mockResolvedValue(hold);
     mockQueueGetJob.mockResolvedValue(null);
     await scheduleCampaign({ campaignId: draft.id, teamId: draft.teamId });
@@ -512,13 +546,15 @@ describe("scheduleCampaign", () => {
     const where = {
       contactBookId: "book_1",
       subscribed: true,
-      AND: [{ properties: { path: ["plan"], equals: "paid" } }],
     };
-    expect(mockDb.contact.count).toHaveBeenCalledWith({ where });
+    expect(mockDb.contact.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where }),
+    );
+    mockDb.contact.findMany.mockClear();
     mockDb.contactSegment.findUnique.mockResolvedValue(null);
     mockDb.campaign.findUnique.mockResolvedValue(scheduled);
     const job = { data: { campaignId: draft.id, teamId: draft.teamId } };
-    await capturedBatchHandler.handler(job);
+    await capturedBatchHandler.segment(job);
     expect(mockDb.contact.findMany).not.toHaveBeenCalled();
 
     mockDb.campaign.findUnique.mockResolvedValue({
@@ -542,10 +578,10 @@ describe("scheduleCampaign", () => {
     mockDb.email.create.mockImplementation(({ data }) => ({
       id: data.contactId,
     }));
-    await capturedBatchHandler.handler(job);
+    await capturedBatchHandler.segment(job);
     expect(mockDb.contactSegment.findUnique).toHaveBeenCalledTimes(1);
     expect(mockDb.contact.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where, cursor: { id: "previous" }, skip: 1 }),
+      expect.objectContaining({ where: { ...where, id: { gt: "previous" } } }),
     );
     expect(mockDb.email.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -1231,14 +1267,42 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
     mockQueueEmail.mockResolvedValue(undefined);
   });
 
+  it.each([false, true])(
+    "completes the empty batch when the scheduled book was deleted (segment: %s)",
+    async (segmented) => {
+      mockDb.campaign.findUnique.mockResolvedValue({
+        ...(await mockDb.campaign.findUnique()),
+        status: "SCHEDULED",
+        ...(segmented && {
+          contactBookId: null,
+          segmentBookId: "deleted",
+          contactSegmentId: "paid",
+        }),
+      });
+      mockDb.campaign.updateMany.mockResolvedValue({ count: 1 });
+      mockDb.contactBook.findUnique.mockResolvedValue(null);
+      const worker = segmented
+        ? capturedBatchHandler.segment
+        : capturedBatchHandler.handler;
+      await worker({ data: { campaignId: "campaign_1", teamId: 7 } });
+      expect(mockDb.campaign.update).toHaveBeenCalledWith({
+        where: { id: "campaign_1" },
+        data: { status: "SENT" },
+      });
+      expect(mockQueueEmail).not.toHaveBeenCalled();
+    },
+  );
+
   it("fails closed before reading contacts if a running segment has no snapshot", async () => {
     mockDb.campaign.findUnique.mockResolvedValue({
       ...(await mockDb.campaign.findUnique()),
       contactSegmentId: "deleted",
+      contactBookId: null,
+      segmentBookId: "book_1",
       segmentSnapshot: null,
     });
     await expect(
-      capturedBatchHandler.handler({
+      capturedBatchHandler.segment({
         data: { campaignId: "campaign_1", teamId: 7 },
       }),
     ).rejects.toThrow("Missing campaign segment snapshot");

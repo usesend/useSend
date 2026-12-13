@@ -21,6 +21,7 @@ import Spinner from "@usesend/ui/src/spinner";
 import { toast } from "@usesend/ui/src/toaster";
 import { Pencil, Plus, Trash2, Users2 } from "lucide-react";
 import { useState } from "react";
+import { useDebounce } from "use-debounce";
 import {
   contactSegmentDefinitionSchema,
   contactSegmentOperatorRequiresValue,
@@ -75,6 +76,15 @@ export default function ContactSegmentsManager({
   );
 
   const segmentsQuery = api.contacts.listSegments.useQuery({ contactBookId });
+  const [conditions] = useDebounce(editorState.conditions, 500);
+  const preview = contactSegmentDefinitionSchema.safeParse({ conditions });
+  const audience = api.contacts.previewSegment.useQuery(
+    {
+      contactBookId,
+      definition: preview.success ? preview.data : { conditions: [] },
+    },
+    { enabled: open && preview.success, retry: false },
+  );
 
   const invalidate = async () => {
     await Promise.all([
@@ -470,7 +480,17 @@ export default function ContactSegmentsManager({
             </div>
           </div>
 
-          <DialogFooter>
+          <DialogFooter className="items-center">
+            <p
+              aria-live="polite"
+              className="mr-auto text-sm text-muted-foreground"
+            >
+              {conditions !== editorState.conditions || audience.isFetching
+                ? "Counting…"
+                : preview.success && audience.data !== undefined
+                  ? `${audience.data.toLocaleString()} matching subscribers`
+                  : ""}
+            </p>
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>

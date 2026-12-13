@@ -114,7 +114,7 @@ export async function getContactBookDetails(contactBookId: string) {
     }),
     db.campaign.findMany({
       where: {
-        contactBookId,
+        OR: [{ contactBookId }, { segmentBookId: contactBookId }],
         status: CampaignStatus.SENT,
       },
       orderBy: {

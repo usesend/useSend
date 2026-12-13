@@ -11,7 +11,14 @@ CREATE TABLE "ContactSegment" (
 );
 
 -- AlterTable
-ALTER TABLE "Campaign" ADD COLUMN "contactSegmentId" TEXT, ADD COLUMN "segmentSnapshot" JSONB;
+ALTER TABLE "Campaign" ADD COLUMN "contactSegmentId" TEXT, ADD COLUMN "segmentBookId" TEXT, ADD COLUMN "segmentSnapshot" JSONB;
+
+-- Old schedulers can enqueue jobs on the original queue during a rollback.
+-- Old workers skip a null contactBookId. Reject old writers setting it back.
+ALTER TABLE "Campaign" ADD CONSTRAINT "Campaign_segment_book_check" CHECK (
+  ("contactSegmentId" IS NULL AND "segmentBookId" IS NULL AND "segmentSnapshot" IS NULL)
+  OR ("contactSegmentId" IS NOT NULL AND "segmentBookId" IS NOT NULL AND "contactBookId" IS NULL)
+) NOT VALID;
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ContactSegment_contactBookId_name_key" ON "ContactSegment"("contactBookId", "name");

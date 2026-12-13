@@ -13,6 +13,7 @@ import { logger } from "~/server/logger/log";
 import { nanoid } from "~/server/nanoid";
 import * as campaignService from "~/server/service/campaign-service";
 import * as contactSegmentService from "~/server/service/contact-segment-service";
+import { countAudience } from "~/server/service/contact-segment-filter";
 import { validateDomainFromEmail } from "~/server/service/domain-service";
 import {
   getDocumentUploadUrl,
@@ -146,10 +147,14 @@ export const campaignRouter = createTRPCRouter({
             id: campaignId,
             status: "DRAFT",
             contactBookId: campaignOld.contactBookId,
+            segmentBookId: campaignOld.segmentBookId,
             contactSegmentId: campaignOld.contactSegmentId,
           }
         : { id: campaignId };
-      const nextContactBookId = data.contactBookId ?? campaignOld.contactBookId;
+      const nextContactBookId =
+        data.contactBookId ??
+        campaignOld.segmentBookId ??
+        campaignOld.contactBookId;
       const nextContactSegmentId =
         data.contactSegmentId !== undefined
           ? data.contactSegmentId
@@ -201,6 +206,10 @@ export const campaignRouter = createTRPCRouter({
 
       const campaignUpdateData: Prisma.CampaignUpdateInput = {
         ...data,
+        ...(changesAudience && {
+          contactBookId: nextContactSegmentId ? null : nextContactBookId,
+          segmentBookId: nextContactSegmentId ? nextContactBookId : null,
+        }),
         domainId,
       };
 
@@ -268,9 +277,10 @@ export const campaignRouter = createTRPCRouter({
     const imageUploadSupported = isStorageConfigured();
     const guardHold = await campaignService.guardHoldFor(campaign);
 
-    if (campaign?.contactBookId) {
+    const contactBookId = campaign.segmentBookId ?? campaign.contactBookId;
+    if (contactBookId) {
       const contactBook = await db.contactBook.findUnique({
-        where: { id: campaign.contactBookId, teamId: team.id },
+        where: { id: contactBookId, teamId: team.id },
       });
       // Keep the editor accessible when a draft's segment has been deleted.
       const contactSegment = await contactSegmentService
@@ -282,6 +292,7 @@ export const campaignRouter = createTRPCRouter({
         });
       return {
         ...campaign,
+        contactBookId,
         contactBook,
         contactSegment,
         imageUploadSupported,
@@ -298,16 +309,16 @@ export const campaignRouter = createTRPCRouter({
   }),
 
   getCampaignAudience: campaignProcedure.query(
-    async ({ ctx: { db, campaign } }) => {
-      if (!campaign.contactBookId) {
+    async ({ ctx: { campaign } }) => {
+      if (!campaign.contactBookId && !campaign.segmentBookId) {
         return { count: 0 };
       }
       if (campaign.status !== "DRAFT") {
         return { count: campaign.total };
       }
-      const { contactWhere } =
+      const { contactWhere, segment } =
         await campaignService.getCampaignAudienceContext(campaign);
-      return { count: await db.contact.count({ where: contactWhere }) };
+      return { count: await countAudience(contactWhere, segment?.filters) };
     },
   ),
 
@@ -362,6 +373,7 @@ export const campaignRouter = createTRPCRouter({
           teamId: team.id,
           domainId: campaign.domainId,
           contactBookId: campaign.contactBookId,
+          segmentBookId: campaign.segmentBookId,
           contactSegmentId: campaign.contactSegmentId,
         },
       });

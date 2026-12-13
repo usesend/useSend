@@ -434,6 +434,8 @@ model Campaign {
   contactBookId      String?
   // Retain the ID even if deleted: a missing draft segment must never mean everyone.
   contactSegmentId   String?
+  // Segmented campaigns leave contactBookId null so old workers skip them.
+  segmentBookId      String?
   segmentSnapshot    Json?
   scheduledAt        DateTime?
   total              Int            @default(0)

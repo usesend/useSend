@@ -98,6 +98,29 @@ describe("campaignRouter.updateCampaign authorization", () => {
     });
   });
 
+  it("hides the book from older workers when selecting a segment", async () => {
+    mockDb.contactBook.findUnique.mockResolvedValue({ id: "cb_1" });
+    mockDb.contactSegment.findUnique.mockResolvedValue({
+      name: "Paid",
+      filters: {
+        conditions: [{ field: "plan", operator: "equals", value: "paid" }],
+      },
+    });
+    await createCaller(getContext()).updateCampaign({
+      campaignId: "camp_1",
+      contactSegmentId: "paid",
+    });
+    expect(mockDb.campaign.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          contactBookId: null,
+          segmentBookId: "cb_1",
+          contactSegmentId: "paid",
+        }),
+      }),
+    );
+  });
+
   it("rejects a segment outside the campaign's book", async () => {
     mockDb.contactBook.findUnique.mockResolvedValue({ id: "cb_1" });
     mockDb.contactSegment.findUnique.mockResolvedValue(null);
