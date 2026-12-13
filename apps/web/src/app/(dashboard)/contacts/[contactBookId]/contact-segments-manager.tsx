@@ -1,6 +1,5 @@
 "use client";
 
-import { Badge } from "@usesend/ui/src/badge";
 import { Button } from "@usesend/ui/src/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@usesend/ui/src/card";
 import {
@@ -21,7 +20,7 @@ import {
 import Spinner from "@usesend/ui/src/spinner";
 import { toast } from "@usesend/ui/src/toaster";
 import { Pencil, Plus, Trash2, Users2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   contactSegmentDefinitionSchema,
   contactSegmentOperatorRequiresValue,
@@ -71,11 +70,9 @@ export default function ContactSegmentsManager({
     createEmptyState(contactBookVariables),
   );
 
-  useEffect(() => {
-    if (!open) {
-      setEditorState(createEmptyState(contactBookVariables));
-    }
-  }, [contactBookVariables, open]);
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(
+    null,
+  );
 
   const segmentsQuery = api.contacts.listSegments.useQuery({ contactBookId });
 
@@ -116,6 +113,7 @@ export default function ContactSegmentsManager({
     onSuccess: async () => {
       await invalidate();
       toast.success("Segment deleted");
+      setDeleting(null);
     },
     onError: (error) => {
       toast.error(error.message);
@@ -204,6 +202,8 @@ export default function ContactSegmentsManager({
             <div className="flex justify-center py-6">
               <Spinner className="h-5 w-5" />
             </div>
+          ) : segmentsQuery.isError ? (
+            <p className="text-sm text-destructive">Could not load segments.</p>
           ) : segmentsQuery.data && segmentsQuery.data.length > 0 ? (
             <div className="grid gap-3 md:grid-cols-2">
               {segmentsQuery.data.map((segment) => (
@@ -212,13 +212,8 @@ export default function ContactSegmentsManager({
                   className="rounded-lg border p-4 shadow-sm"
                 >
                   <div className="flex items-start justify-between gap-4">
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <div className="font-medium">{segment.name}</div>
-                        <Badge variant="outline">
-                          {segment.count.toLocaleString()} contacts
-                        </Badge>
-                      </div>
+                    <div className="space-y-2 min-w-0 break-words">
+                      <div className="font-medium">{segment.name}</div>
                       <p className="text-sm text-muted-foreground">
                         {describeContactSegmentDefinition(segment.filters)}
                       </p>
@@ -249,12 +244,7 @@ export default function ContactSegmentsManager({
                         size="icon"
                         aria-label={`Delete segment ${segment.name}`}
                         disabled={deleteSegmentMutation.isPending}
-                        onClick={() => {
-                          deleteSegmentMutation.mutate({
-                            contactBookId,
-                            segmentId: segment.id,
-                          });
-                        }}
+                        onClick={() => setDeleting(segment)}
                       >
                         <Trash2 className="h-4 w-4 text-red" />
                       </Button>
@@ -272,8 +262,45 @@ export default function ContactSegmentsManager({
         </CardContent>
       </Card>
 
+      <Dialog
+        open={!!deleting}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="break-words">
+              Delete {deleting?.name}?
+            </DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Drafts using this segment will need a new audience. Scheduled
+            campaigns keep their original rules. Contacts won’t be deleted.
+          </p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleting(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleteSegmentMutation.isPending}
+              onClick={() =>
+                deleting &&
+                deleteSegmentMutation.mutate({
+                  contactBookId,
+                  segmentId: deleting.id,
+                })
+              }
+            >
+              Delete segment
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>
               {editorState.id ? "Edit segment" : "Create segment"}
@@ -285,6 +312,7 @@ export default function ContactSegmentsManager({
               <Label htmlFor="segment-name">Name</Label>
               <Input
                 id="segment-name"
+                maxLength={100}
                 value={editorState.name}
                 onChange={(event) => {
                   setEditorState((current) => ({
@@ -302,6 +330,10 @@ export default function ContactSegmentsManager({
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={
+                    editorState.conditions.length >= 20 ||
+                    !contactBookVariables.length
+                  }
                   onClick={() => {
                     setEditorState((current) => ({
                       ...current,
@@ -364,7 +396,7 @@ export default function ContactSegmentsManager({
                       upsertCondition(condition.id, {
                         operator,
                         value: contactSegmentOperatorRequiresValue(operator)
-                          ? condition.value ?? ""
+                          ? (condition.value ?? "")
                           : "",
                       });
                     }}
@@ -373,7 +405,11 @@ export default function ContactSegmentsManager({
                       id={`segment-condition-operator-${condition.id}`}
                       aria-labelledby={`segment-condition-operator-label-${condition.id}`}
                     >
-                      {condition.operator}
+                      {condition.operator === "isSet"
+                        ? "is set"
+                        : condition.operator === "isNotSet"
+                          ? "is not set"
+                          : condition.operator}
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="equals">equals</SelectItem>
@@ -441,10 +477,13 @@ export default function ContactSegmentsManager({
             <Button
               onClick={saveSegment}
               disabled={
-                createSegmentMutation.isPending || updateSegmentMutation.isPending
+                !editorState.name.trim() ||
+                createSegmentMutation.isPending ||
+                updateSegmentMutation.isPending
               }
             >
-              {createSegmentMutation.isPending || updateSegmentMutation.isPending
+              {createSegmentMutation.isPending ||
+              updateSegmentMutation.isPending
                 ? "Saving..."
                 : editorState.id
                   ? "Save changes"

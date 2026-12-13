@@ -1,23 +1,16 @@
 import { Prisma } from "@prisma/client";
-import {
-  normalizeContactSegmentDefinition,
-  type ContactSegmentCondition,
-  type ContactSegmentDefinition,
+import type {
+  ContactSegmentCondition,
+  ContactSegmentDefinition,
 } from "~/lib/contact-segments";
 
 export function buildContactSegmentWhere(
   definition: ContactSegmentDefinition,
-  allowedVariables: string[],
 ): Prisma.ContactWhereInput {
-  const normalizedDefinition = normalizeContactSegmentDefinition(
-    definition,
-    allowedVariables,
-  );
-
+  // Fields were canonicalized on save. Never reinterpret frozen rules using
+  // the book's current variable names.
   return {
-    AND: normalizedDefinition.conditions.map((condition) =>
-      buildContactSegmentConditionWhere(condition),
-    ),
+    AND: definition.conditions.map(buildContactSegmentConditionWhere),
   };
 }
 
@@ -38,24 +31,19 @@ function buildContactSegmentConditionWhere(
       return {
         properties: {
           path,
-          string_contains: condition.value,
+          // Prisma implements string_contains with a PostgreSQL LIKE pattern.
+          string_contains: condition.value?.replace(/[\\%_]/g, "\\$&"),
         },
       };
     case "isSet":
-      return {
-        NOT: {
-          properties: {
-            path,
-            equals: Prisma.DbNull,
-          },
-        },
-      };
     case "isNotSet":
-      return {
-        properties: {
-          path,
-          equals: Prisma.DbNull,
-        },
+      // A missing key extracts as SQL NULL, distinct from a JSON null.
+      const unset: Prisma.ContactWhereInput = {
+        OR: [
+          { properties: { path, equals: Prisma.AnyNull } },
+          { properties: { path, equals: "" } },
+        ],
       };
+      return condition.operator === "isSet" ? { NOT: unset } : unset;
   }
 }

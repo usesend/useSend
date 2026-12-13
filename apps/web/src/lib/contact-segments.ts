@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  getCanonicalContactVariableName,
-  getContactPropertyValue,
-} from "~/lib/contact-properties";
+import { getCanonicalContactVariableName } from "~/lib/contact-properties";
 
 export const contactSegmentOperatorSchema = z.enum([
   "equals",
@@ -19,7 +16,7 @@ export const contactSegmentConditionSchema = z
   .object({
     field: z.string().trim().min(1, "Field is required"),
     operator: contactSegmentOperatorSchema,
-    value: z.string().trim().optional(),
+    value: z.string().trim().max(1000).optional(),
   })
   .superRefine((condition, ctx) => {
     if (
@@ -72,36 +69,6 @@ export function normalizeContactSegmentDefinition(
           : {}),
       };
     }),
-  });
-}
-
-export function contactMatchesSegmentDefinition(
-  properties: Record<string, unknown> | null | undefined,
-  definition: ContactSegmentDefinition,
-  allowedVariables: string[],
-) {
-  const normalizedDefinition = normalizeContactSegmentDefinition(
-    definition,
-    allowedVariables,
-  );
-
-  return normalizedDefinition.conditions.every((condition) => {
-    const propertyValue = getContactPropertyValue(
-      properties,
-      condition.field,
-      allowedVariables,
-    );
-
-    switch (condition.operator) {
-      case "equals":
-        return propertyValue === condition.value;
-      case "contains":
-        return propertyValue?.includes(condition.value ?? "") ?? false;
-      case "isSet":
-        return Boolean(propertyValue && propertyValue.length > 0);
-      case "isNotSet":
-        return !propertyValue;
-    }
   });
 }
 

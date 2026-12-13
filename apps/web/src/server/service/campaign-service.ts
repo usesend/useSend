@@ -27,7 +27,8 @@ import {
   validateApiKeyDomainAccess,
   validateDomainFromEmail,
 } from "./domain-service";
-import { getSegmentWhereInput } from "./contact-segment-service";
+import { getCampaignSegment } from "~/server/service/contact-segment-service";
+import { buildContactSegmentWhere } from "~/server/service/contact-segment-filter";
 import {
   BUILT_IN_CONTACT_VARIABLES,
   createCaseInsensitiveVariableValues,
@@ -47,7 +48,6 @@ import {
   reviewHoldFor,
 } from "~/server/service/guard-service";
 import type { z } from "zod";
-
 
 const CAMPAIGN_UNSUB_PLACEHOLDER_TOKENS = [
   "{{unsend_unsubscribe_url}}",
@@ -123,30 +123,31 @@ async function prepareCampaignHtml(
   throw new Error("No content added for campaign");
 }
 
-async function getCampaignAudienceContext(campaign: Campaign) {
+export async function getCampaignAudienceContext(campaign: Campaign) {
   if (!campaign.contactBookId) {
-    throw new Error("No contact book found for campaign");
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "No contact book found for campaign",
+    });
   }
 
   const contactBook = await db.contactBook.findUnique({
-    where: { id: campaign.contactBookId },
+    where: { id: campaign.contactBookId, teamId: campaign.teamId },
     select: { variables: true },
   });
 
   if (!contactBook) {
-    throw new Error("Contact book not found");
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "Contact book not found",
+    });
   }
 
-  const segmentWhere = await getSegmentWhereInput({
-    contactBookId: campaign.contactBookId,
-    segmentId: campaign.contactSegmentId ?? undefined,
-    variables: contactBook.variables,
-  });
-
+  const segment = await getCampaignSegment(campaign);
   const contactWhere: Prisma.ContactWhereInput = {
     contactBookId: campaign.contactBookId,
     subscribed: true,
-    ...(segmentWhere ?? {}),
+    ...(segment && buildContactSegmentWhere(segment.filters)),
   };
 
   const allowedVariables = [
@@ -157,7 +158,15 @@ async function getCampaignAudienceContext(campaign: Campaign) {
   return {
     allowedVariables,
     contactWhere,
+    segment,
   };
+}
+
+// An editor may have changed the draft while we rendered or counted. Only
+// commit the schedule for the exact audience we read, under the Guard lock.
+function scheduleWhere(campaign: Campaign) {
+  const { id, status, contactBookId, contactSegmentId } = campaign;
+  return { id, status, contactBookId, contactSegmentId };
 }
 
 async function renderCampaignHtmlForContact({
@@ -273,7 +282,10 @@ export async function createCampaignFromApi({
       JSON.parse(content);
     } catch (error) {
       logger.error(
-        { teamId, errorName: error instanceof Error ? error.name : "UnknownError" },
+        {
+          teamId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        },
         "Invalid campaign content JSON from API",
       );
       throw new UnsendApiError({
@@ -429,7 +441,7 @@ export async function sendCampaign(id: string) {
     throw new Error("Campaign must include an unsubscribe link before sending");
   }
 
-  const { contactWhere } = await getCampaignAudienceContext(campaign);
+  const { contactWhere, segment } = await getCampaignAudienceContext(campaign);
 
   const total = await db.contact.count({
     where: contactWhere,
@@ -442,9 +454,10 @@ export async function sendCampaign(id: string) {
   await db.$transaction(async (tx) => {
     await lockTeamAndCheckNotStopped(tx, campaign.teamId, id);
     await tx.campaign.update({
-      where: { id },
+      where: scheduleWhere(campaign),
       data: {
         status: "SCHEDULED",
+        segmentSnapshot: segment ?? undefined,
         total,
         scheduledAt,
         lastCursor,
@@ -470,11 +483,13 @@ export async function scheduleCampaign({
   teamId,
   scheduledAt: scheduledAtInput,
   batchSize,
+  expectedAudience,
 }: {
   campaignId: string;
   teamId: number;
   scheduledAt?: Date | string;
   batchSize?: number;
+  expectedAudience?: Pick<Campaign, "contactBookId" | "contactSegmentId">;
 }) {
   let campaign = await db.campaign.findUnique({
     where: { id: campaignId, teamId },
@@ -516,7 +531,17 @@ export async function scheduleCampaign({
     });
   }
 
-  const { contactWhere } = await getCampaignAudienceContext(campaign);
+  if (
+    expectedAudience &&
+    (campaign.contactBookId !== expectedAudience.contactBookId ||
+      campaign.contactSegmentId !== expectedAudience.contactSegmentId)
+  ) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "The audience changed. Refresh and check it before scheduling.",
+    });
+  }
+  const { contactWhere, segment } = await getCampaignAudienceContext(campaign);
 
   const total = await db.contact.count({
     where: contactWhere,
@@ -543,9 +568,10 @@ export async function scheduleCampaign({
   await db.$transaction(async (tx) => {
     await lockTeamAndCheckNotStopped(tx, teamId, campaignId);
     await tx.campaign.update({
-      where: { id: campaignId },
+      where: scheduleWhere(campaign),
       data: {
         status: "SCHEDULED",
+        segmentSnapshot: segment ?? undefined,
         scheduledAt,
         total,
         ...(batchSize ? { batchSize } : {}),
@@ -968,9 +994,14 @@ export async function adminReleaseCampaign(campaignId: string, actor: string) {
     }
     const { count } = await tx.campaign.updateMany({
       where: { id: campaignId, guardStoppedAt: { not: null } },
-      data: { status: "SCHEDULED", guardStoppedAt: null, reviewHoldUntil: null },
+      data: {
+        status: "SCHEDULED",
+        guardStoppedAt: null,
+        reviewHoldUntil: null,
+      },
     });
-    if (count === 0) throw new GuardConflictError("This campaign isn't on hold");
+    if (count === 0)
+      throw new GuardConflictError("This campaign isn't on hold");
     await tx.teamAction.create({
       data: {
         teamId,
@@ -1551,8 +1582,12 @@ export class CampaignBatchService {
       if (!campaign) return;
       if (!campaign.contactBookId) return;
 
-      // Skip paused campaigns, and ones the Guard stopped
-      if (campaign.status === "PAUSED" || campaign.guardStoppedAt) return;
+      // A queued job is never permission to send a draft or a paused campaign.
+      if (
+        (campaign.status !== "SCHEDULED" && campaign.status !== "RUNNING") ||
+        campaign.guardStoppedAt
+      )
+        return;
 
       // A new team's campaign waits for the Guard's check, for a few minutes
       // at most; the scheduler queues it again on its next tick.

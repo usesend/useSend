@@ -23,7 +23,7 @@ import {
   AccordionTrigger,
 } from "@usesend/ui/src/accordion";
 import { Badge } from "@usesend/ui/src/badge";
-import ScheduleCampaign from "../../schedule-campaign";
+import ScheduleCampaign from "~/app/(dashboard)/campaigns/schedule-campaign";
 import { useRouter } from "next/navigation";
 import { getCampaignEditorVariables } from "~/lib/constants/campaign";
 
@@ -77,7 +77,10 @@ export default function EditCampaignPage({
 function CampaignEditor({
   campaign,
 }: {
-  campaign: Campaign & { imageUploadSupported: boolean };
+  campaign: Campaign & {
+    imageUploadSupported: boolean;
+    contactSegment: { name: string } | null;
+  };
 }) {
   const router = useRouter();
   const isApiCampaign = campaign.isApi;
@@ -91,10 +94,18 @@ function CampaignEditor({
   const [name, setName] = useState(campaign.name);
   const [subject, setSubject] = useState(campaign.subject);
   const [from, setFrom] = useState(campaign.from);
-  const [contactBookId, setContactBookId] = useState(campaign.contactBookId);
-  const [contactSegmentId, setContactSegmentId] = useState(
-    campaign.contactSegmentId,
-  );
+  const { contactBookId, contactSegmentId } = campaign;
+  const missingSegment = !!contactSegmentId && !campaign.contactSegment;
+  const audienceMutation = api.campaign.updateCampaign.useMutation({
+    onSuccess: async () => {
+      const input = { campaignId: campaign.id };
+      await utils.campaign.getCampaign.invalidate(input);
+      await utils.campaign.getCampaignAudience.invalidate(input);
+    },
+    onError: (error) => toast.error(error.message),
+  });
+  const audienceLocked =
+    isApiCampaign || campaign.status !== "DRAFT" || audienceMutation.isPending;
   const [replyTo, setReplyTo] = useState<string | undefined>(
     campaign.replyTo[0],
   );
@@ -105,7 +116,6 @@ function CampaignEditor({
   const updateCampaignMutation = api.campaign.updateCampaign.useMutation({
     onSuccess: () => {
       utils.campaign.getCampaign.invalidate();
-      utils.campaign.getCampaignAudience.invalidate({ campaignId: campaign.id });
       setIsSaving(false);
     },
   });
@@ -156,11 +166,14 @@ function CampaignEditor({
   );
   const segmentsQuery = api.contacts.listSegments.useQuery(
     { contactBookId: contactBookId ?? "" },
-    { enabled: !!contactBookId },
+    { enabled: !!contactBookId && !audienceLocked },
   );
-  const audienceQuery = api.campaign.getCampaignAudience.useQuery({
-    campaignId: campaign.id,
-  });
+  const audienceQuery = api.campaign.getCampaignAudience.useQuery(
+    {
+      campaignId: campaign.id,
+    },
+    { enabled: !!contactBookId && !missingSegment },
+  );
   const editorVariables = useMemo(
     () => getCampaignEditorVariables(contactBook?.variables),
     [contactBook],
@@ -215,6 +228,14 @@ function CampaignEditor({
 
             <ScheduleCampaign
               campaign={campaign}
+              disabled={
+                audienceMutation.isPending ||
+                audienceMutation.isError ||
+                isSaving ||
+                updateCampaignMutation.isPending ||
+                !contactBook ||
+                missingSegment
+              }
               onScheduled={() => {
                 router.push(`/campaigns/${campaign.id}`);
               }}
@@ -222,7 +243,22 @@ function CampaignEditor({
           </div>
         </div>
 
-        <Accordion type="single" collapsible>
+        {audienceMutation.isError && (
+          <p className="text-center text-sm text-destructive">
+            Audience not saved. Refresh or choose another audience before
+            scheduling.
+          </p>
+        )}
+        {missingSegment && (
+          <p className="text-center text-sm text-destructive">
+            Segment deleted. Select another audience before scheduling.
+          </p>
+        )}
+        <Accordion
+          type="single"
+          collapsible
+          defaultValue={missingSegment ? "item-1" : undefined}
+        >
           <AccordionItem value="item-1">
             <div className="flex flex-col border shadow rounded-lg mt-12 mb-12 p-4 w-[700px] mx-auto z-50">
               <div className="flex items-center gap-4">
@@ -383,27 +419,14 @@ function CampaignEditor({
                   ) : (
                     <Select
                       value={contactBookId ?? ""}
-                      disabled={isApiCampaign}
+                      disabled={audienceLocked}
                       onValueChange={(val) => {
-                        if (isApiCampaign) {
-                          return;
-                        }
-                        // Update the campaign's contactBookId
-                        updateCampaignMutation.mutate(
-                          {
-                            campaignId: campaign.id,
-                            contactBookId: val,
-                            contactSegmentId: null,
-                          },
-                          {
-                            onError: () => {
-                              setContactBookId(campaign.contactBookId);
-                              setContactSegmentId(campaign.contactSegmentId);
-                            },
-                          },
-                        );
-                        setContactBookId(val);
-                        setContactSegmentId(null);
+                        if (!val || val === contactBookId) return;
+                        audienceMutation.mutate({
+                          campaignId: campaign.id,
+                          contactBookId: val,
+                          contactSegmentId: null,
+                        });
                       }}
                     >
                       <SelectTrigger className="w-[300px]">
@@ -431,37 +454,28 @@ function CampaignEditor({
                   </label>
                   <Select
                     value={contactSegmentId ?? "all"}
-                    disabled={isApiCampaign || !contactBookId}
+                    disabled={audienceLocked || !contactBookId}
                     onValueChange={(val) => {
-                      if (isApiCampaign) {
-                        return;
-                      }
-
-                      const nextSegmentId = val === "all" ? null : val;
-
-                      updateCampaignMutation.mutate(
-                        {
-                          campaignId: campaign.id,
-                          contactSegmentId: nextSegmentId,
-                        },
-                        {
-                          onError: () => {
-                            setContactSegmentId(campaign.contactSegmentId);
-                          },
-                        },
-                      );
-                      setContactSegmentId(nextSegmentId);
+                      if (!val || !contactBookId) return;
+                      audienceMutation.mutate({
+                        campaignId: campaign.id,
+                        contactBookId,
+                        contactSegmentId: val === "all" ? null : val,
+                      });
                     }}
                   >
-                    <SelectTrigger className="w-[300px]">
-                      {contactSegmentId
-                        ? segmentsQuery.data?.find(
-                            (segment) => segment.id === contactSegmentId,
-                          )?.name ?? "Select a segment"
-                        : "All contacts"}
+                    <SelectTrigger
+                      aria-label="Campaign segment"
+                      className="w-[300px]"
+                    >
+                      <span className="truncate">
+                        {contactSegmentId
+                          ? (campaign.contactSegment?.name ?? "Segment deleted")
+                          : "All subscribers"}
+                      </span>
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="all">All contacts</SelectItem>
+                      <SelectItem value="all">All subscribers</SelectItem>
                       {segmentsQuery.data?.map((segment) => (
                         <SelectItem key={segment.id} value={segment.id}>
                           {segment.name}
@@ -469,9 +483,13 @@ function CampaignEditor({
                       ))}
                     </SelectContent>
                   </Select>
-                  {audienceQuery.data ? (
+                  {audienceMutation.isPending ? (
+                    <Spinner className="h-4 w-4" />
+                  ) : audienceQuery.data &&
+                    !missingSegment &&
+                    !audienceQuery.isError ? (
                     <Badge variant="outline">
-                      {audienceQuery.data.count.toLocaleString()} recipients
+                      {audienceQuery.data.count.toLocaleString()} subscribed
                     </Badge>
                   ) : null}
                 </div>

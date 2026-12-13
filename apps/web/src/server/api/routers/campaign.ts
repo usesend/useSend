@@ -122,20 +122,40 @@ export const campaignRouter = createTRPCRouter({
         previewText: z.string().optional(),
         content: z.string().optional(),
         html: z.string().optional(),
-        contactBookId: z.string().optional(),
-        contactSegmentId: z.string().nullable().optional(),
+        contactBookId: z.string().min(1).optional(),
+        contactSegmentId: z.string().min(1).nullable().optional(),
         replyTo: z.string().array().optional(),
       }),
     )
     .mutation(async ({ ctx: { db, team, campaign: campaignOld }, input }) => {
       const { html: htmlInput, campaignId, ...data } = input;
+      const changesAudience =
+        data.contactBookId !== undefined || data.contactSegmentId !== undefined;
+      if (
+        changesAudience &&
+        (campaignOld.status !== "DRAFT" || campaignOld.isApi)
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Only dashboard drafts can change audience.",
+        });
+      }
+      // Reject a stale edit that raced scheduling or another audience edit.
+      const where: Prisma.CampaignWhereUniqueInput = changesAudience
+        ? {
+            id: campaignId,
+            status: "DRAFT",
+            contactBookId: campaignOld.contactBookId,
+            contactSegmentId: campaignOld.contactSegmentId,
+          }
+        : { id: campaignId };
       const nextContactBookId = data.contactBookId ?? campaignOld.contactBookId;
       const nextContactSegmentId =
         data.contactSegmentId !== undefined
           ? data.contactSegmentId
           : campaignOld.contactSegmentId;
 
-      if (nextContactBookId) {
+      if (changesAudience && nextContactBookId) {
         const contactBook = await db.contactBook.findUnique({
           where: { id: nextContactBookId, teamId: team.id },
         });
@@ -148,7 +168,7 @@ export const campaignRouter = createTRPCRouter({
         }
       }
 
-      if (nextContactSegmentId) {
+      if (changesAudience && nextContactSegmentId) {
         if (!nextContactBookId) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -203,7 +223,7 @@ export const campaignRouter = createTRPCRouter({
 
       if (!reviewHoldUntil) {
         return db.campaign.update({
-          where: { id: campaignId },
+          where,
           data: campaignUpdateData,
         });
       }
@@ -219,7 +239,7 @@ export const campaignRouter = createTRPCRouter({
         const sending =
           current?.status === "SCHEDULED" || current?.status === "RUNNING";
         return tx.campaign.update({
-          where: { id: campaignId },
+          where,
           data: sending
             ? { ...campaignUpdateData, reviewHoldUntil }
             : campaignUpdateData,
@@ -227,9 +247,11 @@ export const campaignRouter = createTRPCRouter({
       });
     }),
 
-  deleteCampaign: campaignProcedure.mutation(async ({ ctx: { team }, input }) => {
-    return await campaignService.deleteCampaign(input.campaignId, team.id);
-  }),
+  deleteCampaign: campaignProcedure.mutation(
+    async ({ ctx: { team }, input }) => {
+      return await campaignService.deleteCampaign(input.campaignId, team.id);
+    },
+  ),
 
   getCampaign: campaignProcedure.query(async ({ ctx: { db, team }, input }) => {
     const campaign = await db.campaign.findUnique({
@@ -247,17 +269,17 @@ export const campaignRouter = createTRPCRouter({
     const guardHold = await campaignService.guardHoldFor(campaign);
 
     if (campaign?.contactBookId) {
-      const [contactBook, contactSegment] = await Promise.all([
-        db.contactBook.findUnique({
-          where: { id: campaign.contactBookId, teamId: team.id },
-        }),
-        campaign.contactSegmentId
-          ? contactSegmentService.getSegmentForContactBook(
-              campaign.contactSegmentId,
-              campaign.contactBookId,
-            )
-          : Promise.resolve(null),
-      ]);
+      const contactBook = await db.contactBook.findUnique({
+        where: { id: campaign.contactBookId, teamId: team.id },
+      });
+      // Keep the editor accessible when a draft's segment has been deleted.
+      const contactSegment = await contactSegmentService
+        .getCampaignSegment(campaign)
+        .catch((error) => {
+          if (error instanceof TRPCError && error.code === "NOT_FOUND")
+            return null;
+          throw error;
+        });
       return {
         ...campaign,
         contactBook,
@@ -276,42 +298,16 @@ export const campaignRouter = createTRPCRouter({
   }),
 
   getCampaignAudience: campaignProcedure.query(
-    async ({ ctx: { db, team, campaign } }) => {
+    async ({ ctx: { db, campaign } }) => {
       if (!campaign.contactBookId) {
-        return { count: 0, segment: null };
+        return { count: 0 };
       }
-
-      const contactBook = await db.contactBook.findUnique({
-        where: { id: campaign.contactBookId, teamId: team.id },
-        select: { variables: true },
-      });
-      if (!contactBook) {
-        return { count: 0, segment: null };
+      if (campaign.status !== "DRAFT") {
+        return { count: campaign.total };
       }
-
-      const segment = campaign.contactSegmentId
-        ? await contactSegmentService.getSegmentForContactBook(
-            campaign.contactSegmentId,
-            campaign.contactBookId,
-          )
-        : null;
-      const segmentWhere = segment
-        ? await contactSegmentService.getSegmentWhereInput({
-            contactBookId: campaign.contactBookId,
-            segmentId: segment.id,
-            variables: contactBook.variables,
-          })
-        : undefined;
-
-      const count = await db.contact.count({
-        where: {
-          contactBookId: campaign.contactBookId,
-          subscribed: true,
-          ...(segmentWhere ?? {}),
-        },
-      });
-
-      return { count, segment };
+      const { contactWhere } =
+        await campaignService.getCampaignAudienceContext(campaign);
+      return { count: await db.contact.count({ where: contactWhere }) };
     },
   ),
 
@@ -378,6 +374,10 @@ export const campaignRouter = createTRPCRouter({
     .input(
       z.object({
         campaignId: z.string(),
+        expectedAudience: z.object({
+          contactBookId: z.string().nullable(),
+          contactSegmentId: z.string().nullable(),
+        }),
         scheduledAt: z.union([z.string().datetime(), z.date()]).optional(),
         batchSize: z.number().min(1).max(100_000).optional(),
       }),
@@ -386,6 +386,7 @@ export const campaignRouter = createTRPCRouter({
       await campaignService.scheduleCampaign({
         campaignId: input.campaignId,
         teamId: team.id,
+        expectedAudience: input.expectedAudience,
         scheduledAt: input.scheduledAt,
         batchSize: input.batchSize,
       });

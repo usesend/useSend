@@ -25,9 +25,10 @@ import { format } from "date-fns";
 import { Spinner } from "@usesend/ui/src/spinner";
 
 export const ScheduleCampaign: React.FC<{
-  campaign: Partial<Campaign> & { id: string };
+  campaign: Campaign & { contactSegment: { name: string } | null };
+  disabled: boolean;
   onScheduled?: () => void;
-}> = ({ campaign, onScheduled }) => {
+}> = ({ campaign, disabled, onScheduled }) => {
   const initialScheduledAtDate = campaign.scheduledAt
     ? new Date(campaign.scheduledAt)
     : null;
@@ -64,10 +65,15 @@ export const ScheduleCampaign: React.FC<{
   }, [open, scheduledAtTimestamp]);
 
   const onSchedule = (scheduledAt?: Date) => {
+    if (disabled) return;
     if (error) setError(null);
     scheduleMutation.mutate(
       {
         campaignId: campaign.id,
+        expectedAudience: {
+          contactBookId: campaign.contactBookId,
+          contactSegmentId: campaign.contactSegmentId,
+        },
         // Never send free text to backend; only a Date
         scheduledAt: scheduledAt ? scheduledAt : undefined,
       },
@@ -160,11 +166,23 @@ export const ScheduleCampaign: React.FC<{
         }}
       >
         <DialogTrigger asChild>
-          <Button variant="default">Schedule Campaign</Button>
+          <Button disabled={disabled} variant="default">
+            Schedule Campaign
+          </Button>
         </DialogTrigger>
         <DialogContent ref={dialogContentRef}>
           <DialogHeader>
             <DialogTitle>Schedule Campaign</DialogTitle>
+            <p className="text-sm text-muted-foreground break-words">
+              Audience:{" "}
+              {campaign.contactSegment?.name ??
+                (campaign.contactSegmentId
+                  ? "Segment deleted"
+                  : "All subscribers")}
+              .{" "}
+              {campaign.contactSegmentId &&
+                "Segment rules are fixed at scheduling. Membership and subscriptions are checked when sending."}
+            </p>
           </DialogHeader>
           <div className="py-2 space-y-8">
             <div>

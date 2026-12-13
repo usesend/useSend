@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  contactMatchesSegmentDefinition,
+  contactSegmentDefinitionSchema,
   describeContactSegmentDefinition,
   normalizeContactSegmentDefinition,
 } from "~/lib/contact-segments";
@@ -31,30 +31,15 @@ describe("contact-segments", () => {
     });
   });
 
-  it("matches contacts against equals and contains conditions", () => {
+  it("rejects empty rule sets and blank contains values that could match everyone", () => {
     expect(
-      contactMatchesSegmentDefinition(
-        {
-          plan: "paid",
-          lifecycleStage: "trial-ending",
-        },
-        {
-          conditions: [
-            {
-              field: "plan",
-              operator: "equals",
-              value: "paid",
-            },
-            {
-              field: "lifecycleStage",
-              operator: "contains",
-              value: "trial",
-            },
-          ],
-        },
-        ["plan", "lifecycleStage"],
-      ),
-    ).toBe(true);
+      contactSegmentDefinitionSchema.safeParse({ conditions: [] }).success,
+    ).toBe(false);
+    expect(
+      contactSegmentDefinitionSchema.safeParse({
+        conditions: [{ field: "plan", operator: "contains", value: " " }],
+      }).success,
+    ).toBe(false);
   });
 
   it("describes the segment definition for the UI", () => {

@@ -100,8 +100,9 @@ export default function ContactList({
 
     if (!segmentExists) {
       setSegmentId(null);
+      setPage("1");
     }
-  }, [segmentId, segmentsQuery.data, setSegmentId]);
+  }, [segmentId, segmentsQuery.data, setSegmentId, setPage]);
 
   const contactsQuery = api.contacts.contacts.useQuery({
     contactBookId,
@@ -215,7 +216,7 @@ export default function ContactList({
   return (
     <TooltipProvider>
       <div className="mt-10 flex flex-col gap-4">
-        <div className="flex justify-between items-center">
+        <div className="flex flex-wrap gap-2 justify-between items-center">
           <div>
             <Input
               placeholder="Search by email or name"
@@ -224,13 +225,22 @@ export default function ContactList({
               onChange={(e) => debouncedSearch(e.target.value)}
             />
           </div>
-          <div className="flex gap-2">
-            <Select value={segmentId ?? "all"} onValueChange={handleSegmentChange}>
-              <SelectTrigger className="w-[220px]">
-                {segmentId
-                  ? segmentsQuery.data?.find((segment) => segment.id === segmentId)
-                      ?.name ?? "Segment"
-                  : "All segments"}
+          <div className="flex flex-wrap gap-2">
+            <Select
+              value={segmentId ?? "all"}
+              onValueChange={handleSegmentChange}
+            >
+              <SelectTrigger
+                className="w-[220px]"
+                aria-label="Filter contacts by segment"
+              >
+                <span className="truncate">
+                  {segmentId
+                    ? (segmentsQuery.data?.find(
+                        (segment) => segment.id === segmentId,
+                      )?.name ?? "Segment")
+                    : "All segments"}
+                </span>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All segments</SelectItem>
@@ -275,6 +285,11 @@ export default function ContactList({
             </Button>
           </div>
         </div>
+        {segmentId && contactsQuery.data && (
+          <p className="text-sm text-muted-foreground">
+            {contactsQuery.data.count.toLocaleString()} matching contacts
+          </p>
+        )}
         <div className="flex flex-col rounded-xl border border-broder shadow">
           <Table className="">
             <TableHeader className="">

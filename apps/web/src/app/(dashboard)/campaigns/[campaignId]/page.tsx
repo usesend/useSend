@@ -45,7 +45,7 @@ export default function CampaignDetailsPage({
         }
         return false;
       },
-    }
+    },
   );
 
   const { data: latestEmails, isLoading: latestEmailsLoading } =
@@ -53,11 +53,8 @@ export default function CampaignDetailsPage({
       { campaignId: campaignId },
       {
         refetchInterval: 5000,
-      }
+      },
     );
-  const { data: audience } = api.campaign.getCampaignAudience.useQuery({
-    campaignId,
-  });
 
   if (isLoading) {
     return (
@@ -144,8 +141,8 @@ export default function CampaignDetailsPage({
             {campaign.guardHold.reason
               ? `We held it because ${campaign.guardHold.reason.replace(/[.\s]+$/, "")}. `
               : ""}
-            If we got this wrong, reply to our email or write to
-            hey@usesend.com and we&apos;ll take a look.
+            If we got this wrong, reply to our email or write to hey@usesend.com
+            and we&apos;ll take a look.
           </p>
         </div>
       ) : null}
@@ -279,8 +276,12 @@ export default function CampaignDetailsPage({
               <div className="flex  text-sm">
                 <div className="w-[70px] text-muted-foreground">Audience</div>
                 <div>
-                  {campaign.contactSegment?.name ?? "All contacts"}
-                  {audience ? ` (${audience.count.toLocaleString()})` : ""}
+                  {campaign.contactSegment?.name ??
+                    (campaign.contactSegmentId
+                      ? "Segment deleted"
+                      : "All subscribers")}
+                  {campaign.status !== "DRAFT" &&
+                    ` (${campaign.total.toLocaleString()} at scheduling)`}
                 </div>
               </div>
               <div className="flex  text-sm items-center">

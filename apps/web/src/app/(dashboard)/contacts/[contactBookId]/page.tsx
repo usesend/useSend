@@ -44,7 +44,7 @@ import {
 } from "lucide-react";
 import EditContactBook from "../edit-contact-book";
 import DeleteContactBook from "../delete-contact-book";
-import ContactSegmentsManager from "./contact-segments-manager";
+import ContactSegmentsManager from "~/app/(dashboard)/contacts/[contactBookId]/contact-segments-manager";
 
 function ContactBookDetailActions({
   contactBookId,
