@@ -169,6 +169,24 @@ describe("parseSesHook dashboard engagement usage", () => {
   });
 
   it.each([
+    ["https://branded.example.com/Unsubscribe?id=abc", 0],
+    ["https://usesend.example/unsubscribe?id=abc", 0],
+    ["/api/unsubscribe-oneclick?id=abc", 0],
+    ["https://example.com/preferences?action=unsubscribe", 0],
+    ["https://example.com/blog/how-to-unsubscribe?ref=unsubscribe-guide", 1],
+  ] as const)("handles campaign engagement for %s", async (link, count) => {
+    mockDb.email.findUnique.mockResolvedValue({
+      ...email,
+      campaignId: "camp_1",
+    });
+    mockDb.emailEvent.findFirst.mockResolvedValue(null);
+    const event = buildEvent("Click");
+    event.click!.link = link;
+    await parseSesHook(event);
+    expect(mockUpdateCampaignAnalytics).toHaveBeenCalledTimes(count);
+  });
+
+  it.each([
     ["Open", EmailStatus.OPENED],
     ["Click", EmailStatus.CLICKED],
   ] as const)(

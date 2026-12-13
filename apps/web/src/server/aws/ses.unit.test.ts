@@ -101,6 +101,22 @@ describe("sendRawEmail", () => {
     );
   });
 
+  it("opts out the body link without changing the one-click headers", async () => {
+    const { raw } = await buildRawMessage({
+      html: '<a href="https://app.usesend.test/unsubscribe?id=abc">Leave</a>',
+      unsubUrl: "https://app.usesend.test/api/unsubscribe-oneclick?id=abc",
+    });
+    expect(raw).toContain(
+      '<a ses:no-track href="https://app.usesend.test/unsubscribe?id=abc">',
+    );
+    expect(unfold(raw)).toContain(
+      "List-Unsubscribe: <https://app.usesend.test/api/unsubscribe-oneclick?id=abc>",
+    );
+    expect(unfold(raw)).toContain(
+      "List-Unsubscribe-Post: List-Unsubscribe=One-Click",
+    );
+  });
+
   it("includes text, html and attachment parts", async () => {
     const { raw } = await buildRawMessage();
     const unfolded = unfold(raw);

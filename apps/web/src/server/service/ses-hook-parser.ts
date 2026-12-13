@@ -21,7 +21,7 @@ import {
   unsubscribeContact,
   updateCampaignAnalytics,
 } from "./campaign-service";
-import { env } from "~/env";
+import { isUnsubscribeLink } from "~/server/utils/unsubscribe-link";
 import { getRedis, BULL_PREFIX } from "../redis";
 import { Queue, Worker } from "bullmq";
 import {
@@ -335,7 +335,7 @@ export async function parseSesHook(data: SesEvent) {
   if (email.campaignId) {
     if (
       mailStatus !== "CLICKED" ||
-      !(mailData as SesClick).link.startsWith(`${env.NEXTAUTH_URL}/unsubscribe`)
+      !isUnsubscribeLink(data.click?.link)
     ) {
       await checkUnsubscribe({
         contactId: email.contactId!,

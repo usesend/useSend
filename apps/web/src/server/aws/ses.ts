@@ -22,6 +22,7 @@ import { EmailContent } from "~/types";
 import { logger } from "../logger/log";
 import { buildHeaders } from "~/server/utils/email-headers";
 import { parseFromAddress } from "~/server/utils/from-address";
+import { addSesNoTrackToUnsubscribeLinks } from "~/server/utils/ses-tracking-html";
 
 let accountId: string | undefined = undefined;
 
@@ -262,7 +263,7 @@ export async function sendRawEmail({
       from: { name: parsedFrom.name, address: parsedFrom.address },
       to,
       subject,
-      html,
+      html: html ? addSesNoTrackToUnsubscribeLinks(html) : html,
       attachments: attachments?.map((attachment) => ({
         filename: attachment.filename,
         content: attachment.content,
