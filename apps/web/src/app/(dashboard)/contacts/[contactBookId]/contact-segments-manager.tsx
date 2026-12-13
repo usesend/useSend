@@ -83,7 +83,12 @@ export default function ContactSegmentsManager({
       contactBookId,
       definition: preview.success ? preview.data : { conditions: [] },
     },
-    { enabled: open && preview.success, retry: false },
+    {
+      enabled: open && preview.success && conditions === editorState.conditions,
+      trpc: { abortOnUnmount: true },
+      refetchInterval: (query) => (query.state.data === null ? 1200 : false),
+      retry: false,
+    },
   );
 
   const invalidate = async () => {
@@ -336,7 +341,12 @@ export default function ContactSegmentsManager({
 
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <div className="text-sm font-medium">Conditions</div>
+                <div>
+                  <div className="text-sm font-medium">Conditions</div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    All rules must match for a contact to be included.
+                  </p>
+                </div>
                 <Button
                   variant="outline"
                   size="sm"
@@ -470,11 +480,6 @@ export default function ContactSegmentsManager({
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>
-
-                  <div className="text-xs text-muted-foreground md:col-span-4">
-                    Rule {index + 1}. All rules must match for a contact to be
-                    included.
-                  </div>
                 </div>
               ))}
             </div>
@@ -485,9 +490,13 @@ export default function ContactSegmentsManager({
               aria-live="polite"
               className="mr-auto text-sm text-muted-foreground"
             >
-              {conditions !== editorState.conditions || audience.isFetching
+              {conditions !== editorState.conditions ||
+              audience.isFetching ||
+              audience.data === null
                 ? "Counting…"
-                : preview.success && audience.data !== undefined
+                : preview.success &&
+                    audience.data !== undefined &&
+                    !audience.isError
                   ? `${audience.data.toLocaleString()} matching subscribers`
                   : ""}
             </p>

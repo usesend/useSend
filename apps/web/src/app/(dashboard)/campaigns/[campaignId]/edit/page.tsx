@@ -172,7 +172,12 @@ function CampaignEditor({
     {
       campaignId: campaign.id,
     },
-    { enabled: !!contactBookId && !missingSegment },
+    {
+      enabled: !!contactBookId && !missingSegment,
+      trpc: { abortOnUnmount: true },
+      refetchInterval: (query) =>
+        query.state.data?.count === null ? 1200 : false,
+    },
   );
   const editorVariables = useMemo(
     () => getCampaignEditorVariables(contactBook?.variables),
@@ -483,7 +488,8 @@ function CampaignEditor({
                       ))}
                     </SelectContent>
                   </Select>
-                  {audienceMutation.isPending ? (
+                  {audienceMutation.isPending ||
+                  audienceQuery.data?.count === null ? (
                     <Spinner className="h-4 w-4" />
                   ) : audienceQuery.data &&
                     !missingSegment &&

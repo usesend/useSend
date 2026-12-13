@@ -14,6 +14,7 @@ import { nanoid } from "~/server/nanoid";
 import * as campaignService from "~/server/service/campaign-service";
 import * as contactSegmentService from "~/server/service/contact-segment-service";
 import { countAudience } from "~/server/service/contact-segment-filter";
+import { previewSegment } from "~/server/service/segment-preview";
 import { validateDomainFromEmail } from "~/server/service/domain-service";
 import {
   getDocumentUploadUrl,
@@ -318,7 +319,16 @@ export const campaignRouter = createTRPCRouter({
       }
       const { contactWhere, segment } =
         await campaignService.getCampaignAudienceContext(campaign);
-      return { count: await countAudience(contactWhere, segment?.filters) };
+      return {
+        count:
+          segment && campaign.segmentBookId
+            ? await previewSegment(
+                campaign.teamId,
+                campaign.segmentBookId,
+                segment.filters,
+              )
+            : await countAudience(contactWhere),
+      };
     },
   ),
 

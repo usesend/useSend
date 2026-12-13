@@ -11,10 +11,8 @@ import * as contactService from "~/server/service/contact-service";
 import * as contactBookService from "~/server/service/contact-book-service";
 import * as contactSegmentService from "~/server/service/contact-segment-service";
 import { contactSegmentDefinitionSchema } from "~/lib/contact-segments";
-import {
-  scanSegment,
-  countAudience,
-} from "~/server/service/contact-segment-filter";
+import { scanSegment } from "~/server/service/contact-segment-filter";
+import { previewSegment } from "~/server/service/segment-preview";
 
 export const contactsRouter = createTRPCRouter({
   getContactBooks: teamProcedure
@@ -329,8 +327,9 @@ export const contactsRouter = createTRPCRouter({
   previewSegment: contactBookProcedure
     .input(z.object({ definition: contactSegmentDefinitionSchema }))
     .query(async ({ ctx: { contactBook }, input }) => {
-      return countAudience(
-        { contactBookId: contactBook.id, subscribed: true },
+      return previewSegment(
+        contactBook.teamId,
+        contactBook.id,
         input.definition,
       );
     }),
