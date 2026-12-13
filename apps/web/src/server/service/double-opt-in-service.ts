@@ -237,7 +237,10 @@ export async function confirmDoubleOptInSubscription({
     throw new Error("Invalid confirmation link");
   }
 
-  if (existingContact.subscribed || existingContact.unsubscribeReason != null) {
+  if (existingContact.unsubscribeReason != null) {
+    throw new Error("Invalid confirmation link");
+  }
+  if (existingContact.subscribed) {
     return existingContact;
   }
 
@@ -264,7 +267,12 @@ export async function confirmDoubleOptInSubscription({
   if (confirmed) return confirmed;
 
   const current = await db.contact.findUnique({ where: { id: contactId } });
-  if (current?.email !== existingContact.email) {
+  if (
+    current?.email !== existingContact.email ||
+    !current.subscribed ||
+    current.unsubscribeReason != null ||
+    !current.doubleOptInConfirmedAt
+  ) {
     throw new Error("Invalid confirmation link");
   }
   return current;
