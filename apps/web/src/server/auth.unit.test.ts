@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => {
     GITHUB_ID: "github-client-id",
     GITHUB_SECRET: "github-client-secret",
     NEXT_PUBLIC_IS_CLOUD: true,
+    NEXTAUTH_URL: "https://app.example.com/",
   };
 
   const baseCreateUser = vi.fn();
@@ -33,6 +34,8 @@ const mocks = vi.hoisted(() => {
 
   return {
     env,
+    increment: vi.fn(),
+    deleteCodes: vi.fn(),
     randomInt: vi.fn(),
     baseCreateUser,
     accountFindUnique,
@@ -71,6 +74,7 @@ vi.mock("next-auth/providers/email", () => ({
 
 vi.mock("~/server/db", () => ({
   db: {
+    verificationToken: { deleteMany: mocks.deleteCodes },
     account: {
       findUnique: mocks.accountFindUnique,
     },
@@ -83,6 +87,15 @@ vi.mock("~/server/db", () => ({
     },
     $transaction: mocks.transaction,
   },
+}));
+
+vi.mock("~/server/redis", () => ({
+  redisKey: (key: string) => `test:${key}`,
+  getRedis: () => ({ eval: mocks.increment, get: async () => null }),
+}));
+
+vi.mock("~/server/logger/log", () => ({
+  logger: { error: vi.fn() },
 }));
 
 vi.mock("~/server/mailer", () => ({
@@ -138,6 +151,69 @@ describe("authOptions", () => {
         clientSecret: "github-client-secret",
         issuer: "https://github.com/login/oauth",
       },
+    });
+  });
+
+  it("expires sign-in codes after 15 minutes", () => {
+    const email = authOptions.providers.find((p) => p.type === "email");
+    expect(email?.options.maxAge).toBe(15 * 60);
+  });
+
+  describe("email verification requests", () => {
+    const signIn = authOptions.callbacks!.signIn!;
+    const request = {
+      user: { ...newUser, id: 1 },
+      account: {
+        type: "email" as const,
+        provider: "email",
+        providerAccountId: newUser.email,
+      },
+      email: { verificationRequest: true },
+    };
+
+    it("allows five requests, then returns NextAuth's normal URL without replacing the last code", async () => {
+      const counts = new Map<string, number>();
+      mocks.increment.mockImplementation(async (_script, _keys, key) => {
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        return count;
+      });
+      for (let i = 0; i < 5; i++) {
+        await expect(signIn(request)).resolves.toBe(true);
+      }
+      expect(mocks.increment).toHaveBeenCalledWith(
+        expect.stringContaining("EXPIRE"),
+        1,
+        "test:auth-email-requests:new@example.com",
+        900,
+      );
+
+      await expect(signIn(request)).resolves.toBe(
+        "https://app.example.com/api/auth/verify-request?provider=email&type=email",
+      );
+      expect(mocks.deleteCodes).toHaveBeenCalledTimes(5);
+      const other = "other@example.com";
+      await expect(
+        signIn({
+          ...request,
+          user: { ...request.user, email: other },
+          account: { ...request.account, providerAccountId: other },
+        }),
+      ).resolves.toBe(true);
+    });
+
+    it("fails open on Redis errors", async () => {
+      mocks.increment.mockRejectedValueOnce(new Error("unavailable"));
+      await expect(signIn(request)).resolves.toBe(true);
+      expect(mocks.deleteCodes).toHaveBeenCalledOnce();
+    });
+
+    it("does not count code redemption as a new request", async () => {
+      await expect(signIn({ ...request, email: undefined })).resolves.toBe(
+        true,
+      );
+      expect(mocks.increment).not.toHaveBeenCalled();
+      expect(mocks.deleteCodes).not.toHaveBeenCalled();
     });
   });
 

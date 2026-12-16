@@ -15,6 +15,11 @@ import { Provider } from "next-auth/providers/index";
 import { sendSignUpEmail } from "~/server/mailer";
 import { env } from "~/env";
 import { db } from "~/server/db";
+import {
+  EMAIL_SIGNIN_WINDOW_SECONDS,
+  isEmailSignInRequestLimited,
+  prepareNewEmailSignInCode,
+} from "~/server/email-signin-attempts";
 import { isPlatformAdmin } from "~/server/platform-admin";
 
 const GITHUB_OAUTH_ISSUER = "https://github.com/login/oauth";
@@ -159,6 +164,7 @@ function getProviders() {
     providers.push(
       EmailProvider({
         from: env.FROM_EMAIL,
+        maxAge: EMAIL_SIGNIN_WINDOW_SECONDS,
         async sendVerificationRequest({ identifier: email, url, token }) {
           await sendSignUpEmail(email, token, url);
         },
@@ -183,8 +189,21 @@ function getProviders() {
  */
 export const authOptions: NextAuthOptions = {
   callbacks: {
-    signIn: async ({ user, account }) =>
-      canRegisterSelfHostedUser(user.email, account),
+    signIn: async ({ user, account, email }) => {
+      if (email?.verificationRequest && account?.type === "email") {
+        const identifier = account.providerAccountId;
+        if (await isEmailSignInRequestLimited(identifier)) {
+          // Returning NextAuth's normal success URL stops issuance before
+          // token creation and preserves both redirect and json=true responses.
+          const url = env.NEXTAUTH_URL;
+          const base = new URL(url.startsWith("http") ? url : `https://${url}`);
+          const path = base.pathname.replace(/\/$/, "") || "/api/auth";
+          return `${base.origin}${path}/verify-request?provider=email&type=email`;
+        }
+        await prepareNewEmailSignInCode(identifier);
+      }
+      return canRegisterSelfHostedUser(user.email, account);
+    },
     session: async ({ session, user }) => ({
       ...session,
       user: {

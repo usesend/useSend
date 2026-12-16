@@ -4,8 +4,9 @@ import { getRedis, redisKey } from "~/server/redis";
 
 /** Wrong codes allowed per address before its outstanding codes are revoked. */
 export const MAX_EMAIL_SIGNIN_FAILURES = 5;
-/** Matches the EmailProvider code lifetime (NextAuth default maxAge, 24h). */
-export const EMAIL_SIGNIN_ATTEMPT_WINDOW_SECONDS = 24 * 60 * 60;
+const MAX_EMAIL_SIGNIN_REQUESTS = 5;
+/** Code lifetime and window for the per-address sign-in counters. */
+export const EMAIL_SIGNIN_WINDOW_SECONDS = 15 * 60;
 
 /**
  * Mirrors NextAuth's default email `normalizeIdentifier` (next-auth 4.24
@@ -57,16 +58,25 @@ function withRedisTimeout<T>(operation: Promise<T>): Promise<T> {
   return Promise.race([operation, timeout]).finally(() => clearTimeout(timer));
 }
 
-async function incrementAttempts(key: string) {
+export async function incrementSignInCounter(key: string, ttlSeconds: number) {
   const count = await withRedisTimeout(
-    getRedis().eval(
-      INCR_WITH_TTL_SCRIPT,
-      1,
-      key,
-      EMAIL_SIGNIN_ATTEMPT_WINDOW_SECONDS,
-    ),
+    getRedis().eval(INCR_WITH_TTL_SCRIPT, 1, key, ttlSeconds),
   );
   return Number(count);
+}
+
+/** NextAuth supplies the normalized identifier on verification requests. */
+export async function isEmailSignInRequestLimited(identifier: string) {
+  try {
+    const count = await incrementSignInCounter(
+      redisKey(`auth-email-requests:${identifier}`),
+      EMAIL_SIGNIN_WINDOW_SECONDS,
+    );
+    return count > MAX_EMAIL_SIGNIN_REQUESTS;
+  } catch (error) {
+    logger.error({ err: error }, "Email sign-in request limit failed");
+    return false;
+  }
 }
 
 function attemptsKey(email: string) {
@@ -177,7 +187,7 @@ export async function handleEmailSignInCallback(
 
   let attempts: number;
   try {
-    attempts = await incrementAttempts(key);
+    attempts = await incrementSignInCounter(key, EMAIL_SIGNIN_WINDOW_SECONDS);
   } catch (error) {
     logger.error({ err: error }, "Email sign-in attempt limit failed");
     return handle();
