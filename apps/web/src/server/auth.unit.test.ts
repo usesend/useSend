@@ -3,6 +3,7 @@ import type { AdapterUser } from "next-auth/adapters";
 
 const mocks = vi.hoisted(() => {
   const env = {
+    FROM_EMAIL: "login@example.com",
     GITHUB_ID: "github-client-id",
     GITHUB_SECRET: "github-client-secret",
     NEXT_PUBLIC_IS_CLOUD: true,
@@ -32,6 +33,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     env,
+    randomInt: vi.fn(),
     baseCreateUser,
     accountFindUnique,
     userFindUnique,
@@ -44,6 +46,8 @@ const mocks = vi.hoisted(() => {
     transaction,
   };
 });
+
+vi.mock("node:crypto", () => ({ randomInt: mocks.randomInt }));
 
 vi.mock("next-auth", () => ({
   getServerSession: vi.fn(),
@@ -62,7 +66,7 @@ vi.mock("next-auth/providers/google", () => ({
 }));
 
 vi.mock("next-auth/providers/email", () => ({
-  default: vi.fn((options) => ({ id: "email", options })),
+  default: vi.fn((options) => ({ id: "email", type: "email", options })),
 }));
 
 vi.mock("~/server/db", () => ({
@@ -135,6 +139,22 @@ describe("authOptions", () => {
         issuer: "https://github.com/login/oauth",
       },
     });
+  });
+
+  it("samples the full five-character base-36 code space uniformly with crypto", async () => {
+    const email = authOptions.providers.find((p) => p.type === "email");
+    const generate = email?.options.generateVerificationToken;
+    if (!generate) throw new Error("Missing email code generator");
+
+    // Exercise every symbol at every position without a flaky statistical test.
+    for (const digit of "0123456789abcdefghijklmnopqrstuvwxyz") {
+      const expected = digit.repeat(5);
+      mocks.randomInt.mockReturnValueOnce(parseInt(expected, 36));
+      const code = await generate();
+      expect(mocks.randomInt).toHaveBeenLastCalledWith(36 ** 5);
+      expect(code).toMatch(/^[a-z0-9]{5}$/);
+      expect(code).toBe(expected);
+    }
   });
 
   describe("self-hosted registration policy", () => {

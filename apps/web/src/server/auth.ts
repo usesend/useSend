@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import {
   getServerSession,
@@ -162,7 +163,7 @@ function getProviders() {
           await sendSignUpEmail(email, token, url);
         },
         async generateVerificationToken() {
-          return Math.random().toString(36).substring(2, 7).toLowerCase();
+          return randomInt(36 ** 5).toString(36).padStart(5, "0");
         },
       }),
     );
