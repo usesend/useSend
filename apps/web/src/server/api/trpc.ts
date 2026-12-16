@@ -14,6 +14,7 @@ import { z, ZodError } from "zod";
 import { getServerAuthSession } from "~/server/auth";
 import { db } from "~/server/db";
 import { isPlatformAdmin } from "~/server/platform-admin";
+import { userMembershipQuery } from "~/server/team-membership";
 import { getChildLogger, logger, withLogger } from "../logger/log";
 import { randomUUID } from "crypto";
 
@@ -125,10 +126,9 @@ export const protectedProcedure = authedProcedure.use(({ ctx, next }) => {
 });
 
 export const teamProcedure = protectedProcedure.use(async ({ ctx, next }) => {
-  const teamUser = await db.teamUser.findFirst({
-    where: { userId: ctx.session.user.id },
-    include: { team: true },
-  });
+  const teamUser = await db.teamUser.findFirst(
+    userMembershipQuery(ctx.session.user.id)
+  );
 
   if (!teamUser) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Team not found" });
@@ -162,18 +162,22 @@ export const teamAdminProcedure = teamProcedure.use(async ({ ctx, next }) => {
   return next();
 });
 
-export const domainProcedure = teamProcedure
-  .input(z.object({ id: z.number() }))
-  .use(async ({ ctx, next, input }) => {
-    const domain = await db.domain.findUnique({
-      where: { id: input.id, teamId: ctx.team.id },
-    });
-    if (!domain) {
-      throw new TRPCError({ code: "NOT_FOUND", message: "Domain not found" });
-    }
+const withDomain = (procedure: typeof teamProcedure) =>
+  procedure
+    .input(z.object({ id: z.number() }))
+    .use(async ({ ctx, next, input }) => {
+      const domain = await db.domain.findUnique({
+        where: { id: input.id, teamId: ctx.team.id },
+      });
+      if (!domain) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Domain not found" });
+      }
 
-    return next({ ctx: { ...ctx, domain } });
-  });
+      return next({ ctx: { ...ctx, domain } });
+    });
+
+export const domainProcedure = withDomain(teamProcedure);
+export const domainAdminProcedure = withDomain(teamAdminProcedure);
 
 export const emailProcedure = teamProcedure
   .input(z.object({ id: z.string() }))
@@ -188,7 +192,7 @@ export const emailProcedure = teamProcedure
     return next({ ctx: { ...ctx, email } });
   });
 
-export const apiKeyProcedure = teamProcedure
+export const apiKeyAdminProcedure = teamAdminProcedure
   .input(z.object({ id: z.number() }))
   .use(async ({ ctx, next, input }) => {
     const apiKey = await db.apiKey.findUnique({

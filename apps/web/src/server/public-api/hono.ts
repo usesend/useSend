@@ -7,13 +7,16 @@ import { enforceApiRateLimit } from "~/server/public-api/rate-limit";
 import { getTeamFromToken } from "~/server/public-api/auth";
 import { isSelfHosted } from "~/utils/common";
 import { UnsendApiError } from "./api-error";
-import { Team, ApiKey } from "@prisma/client";
+import type { Team, ApiKey } from "@prisma/client";
 import { logger } from "../logger/log";
 
 // Define AppEnv for Hono context
 export type AppEnv = {
   Variables: {
-    team: Team & { apiKeyId: number; apiKey: { domainId: number | null } };
+    team: Team & {
+      apiKeyId: number;
+      apiKey: Pick<ApiKey, "domainId" | "permission">;
+    };
   };
 };
 
@@ -33,7 +36,18 @@ export function getApp() {
     }
 
     try {
-      const team = await getTeamFromToken(c as any);
+      const team = await getTeamFromToken(c);
+      const isSend =
+        c.req.method === "POST" &&
+        (c.req.path === "/api/v1/emails" ||
+          c.req.path === "/api/v1/emails/batch");
+      if (team.apiKey.permission === "SENDING" && !isSend) {
+        throw new UnsendApiError({
+          code: "FORBIDDEN",
+          message:
+            "SENDING API keys can only send email via POST /emails or POST /emails/batch.",
+        });
+      }
       c.set("team", team);
     } catch (error) {
       if (error instanceof UnsendApiError) {

@@ -5,7 +5,6 @@ import { z } from "zod";
 import { getThisMonthUsage } from "~/server/service/usage-service";
 
 import {
-  apiKeyProcedure,
   createTRPCRouter,
   teamAdminProcedure,
   teamProcedure,

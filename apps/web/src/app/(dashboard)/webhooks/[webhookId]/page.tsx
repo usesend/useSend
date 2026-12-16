@@ -3,6 +3,8 @@
 import { use, useState, useEffect } from "react";
 import Link from "next/link";
 import { api } from "~/trpc/react";
+import { TeamAdminAction } from "~/components/team/TeamAdminAction";
+import { useTeam } from "~/providers/team-context";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -44,7 +46,7 @@ function WebhookDetailActions({
   isToggling,
   isRotating,
 }: {
-  webhook: Webhook;
+  webhook: Omit<Webhook, "secret">;
   onTest: () => void;
   onEdit: () => void;
   onToggleStatus: () => void;
@@ -141,6 +143,7 @@ export default function WebhookDetailPage({
   params: Promise<{ webhookId: string }>;
 }) {
   const { webhookId } = use(params);
+  const { currentIsAdmin } = useTeam();
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
 
@@ -247,16 +250,18 @@ export default function WebhookDetailPage({
           </BreadcrumbList>
         </Breadcrumb>
 
-        <WebhookDetailActions
-          webhook={webhook}
-          onTest={handleTest}
-          onEdit={() => setIsEditDialogOpen(true)}
-          onToggleStatus={() => handleToggleStatus(webhook.status)}
-          onRotateSecret={handleRotateSecret}
-          isTestPending={testWebhook.isPending}
-          isToggling={setStatusMutation.isPending}
-          isRotating={updateWebhook.isPending}
-        />
+        <TeamAdminAction resource="webhooks">
+          <WebhookDetailActions
+            webhook={webhook}
+            onTest={handleTest}
+            onEdit={() => setIsEditDialogOpen(true)}
+            onToggleStatus={() => handleToggleStatus(webhook.status)}
+            onRotateSecret={handleRotateSecret}
+            isTestPending={testWebhook.isPending}
+            isToggling={setStatusMutation.isPending}
+            isRotating={updateWebhook.isPending}
+          />
+        </TeamAdminAction>
       </div>
 
       <WebhookInfo webhook={webhook} />
@@ -281,7 +286,7 @@ export default function WebhookDetailPage({
         </div>
       </div>
 
-      {isEditDialogOpen && (
+      {currentIsAdmin && isEditDialogOpen && (
         <EditWebhookDialog
           webhook={webhook}
           open={isEditDialogOpen}

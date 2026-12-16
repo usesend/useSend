@@ -67,7 +67,7 @@ export function EditWebhookDialog({
   open,
   onOpenChange,
 }: {
-  webhook: Webhook;
+  webhook: Omit<Webhook, "secret">;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {

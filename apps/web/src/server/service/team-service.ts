@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { env } from "~/env";
 import { db } from "~/server/db";
+import { userMembershipQuery } from "~/server/team-membership";
 import { sendMail, sendTeamInviteEmail } from "~/server/mailer";
 import { logger } from "~/server/logger/log";
 import type { Prisma, Team, TeamInvite } from "@prisma/client";
@@ -112,22 +113,11 @@ export class TeamService {
   }
 
   static async getUserTeams(userId: number) {
-    return db.team.findMany({
-      where: {
-        teamUsers: {
-          some: {
-            userId: userId,
-          },
-        },
-      },
-      include: {
-        teamUsers: {
-          where: {
-            userId: userId,
-          },
-        },
-      },
-    });
+    const memberships = await db.teamUser.findMany(userMembershipQuery(userId));
+    return memberships.map(({ team, ...membership }) => ({
+      ...team,
+      teamUsers: [membership],
+    }));
   }
 
   static async getTeamUsers(teamId: number) {

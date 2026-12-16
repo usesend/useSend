@@ -5,8 +5,10 @@ import { isSelfHosted } from "~/utils/common";
 
 import {
   createTRPCRouter,
+  teamAdminProcedure,
   teamProcedure,
   protectedProcedure,
+  domainAdminProcedure,
   domainProcedure,
 } from "~/server/api/trpc";
 import { db } from "~/server/db";
@@ -42,7 +44,7 @@ export const domainRouter = createTRPCRouter({
     canImportExistingIdentity(ctx.session.user, ctx.team.sesTenantId),
   ),
 
-  createDomain: teamProcedure
+  createDomain: teamAdminProcedure
     .input(
       z.object({
         name: z.string(),
@@ -67,7 +69,7 @@ export const domainRouter = createTRPCRouter({
       );
     }),
 
-  startVerification: domainProcedure.mutation(async ({ ctx, input }) => {
+  startVerification: domainAdminProcedure.mutation(async ({ ctx, input }) => {
     await ctx.db.domain.update({
       where: { id: input.id },
       data: { isVerifying: true },
@@ -82,7 +84,7 @@ export const domainRouter = createTRPCRouter({
     return getDomain(input.id, ctx.team.id);
   }),
 
-  updateDomain: domainProcedure
+  updateDomain: domainAdminProcedure
     .input(
       z.object({
         clickTracking: z.boolean().optional(),
@@ -96,7 +98,7 @@ export const domainRouter = createTRPCRouter({
       });
     }),
 
-  deleteDomain: domainProcedure.mutation(async ({ input }) => {
+  deleteDomain: domainAdminProcedure.mutation(async ({ input }) => {
     await deleteDomain(input.id);
     return { success: true };
   }),

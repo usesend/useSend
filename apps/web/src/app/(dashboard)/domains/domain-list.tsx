@@ -5,6 +5,7 @@ import { formatDistanceToNow } from "date-fns";
 import Link from "next/link";
 import { Switch } from "@usesend/ui/src/switch";
 import { api } from "~/trpc/react";
+import { useTeam } from "~/providers/team-context";
 import React from "react";
 import { StatusIndicator } from "./status-indicator";
 import { DomainStatusBadge } from "./domain-badge";
@@ -36,6 +37,7 @@ export default function DomainsList() {
 }
 
 const DomainItem: React.FC<{ domain: Domain }> = ({ domain }) => {
+  const { currentIsAdmin } = useTeam();
   const updateDomain = api.domain.updateDomain.useMutation();
   const utils = api.useUtils();
 
@@ -102,6 +104,7 @@ const DomainItem: React.FC<{ domain: Domain }> = ({ domain }) => {
             <div className="flex gap-2 items-center">
               <p className="text-sm">Click tracking</p>
               <Switch
+                disabled={!currentIsAdmin}
                 checked={clickTracking}
                 onCheckedChange={handleClickTrackingChange}
                 className="data-[state=checked]:bg-success"
@@ -110,6 +113,7 @@ const DomainItem: React.FC<{ domain: Domain }> = ({ domain }) => {
             <div className="flex gap-2 items-center">
               <p className="text-sm">Open tracking</p>
               <Switch
+                disabled={!currentIsAdmin}
                 checked={openTracking}
                 onCheckedChange={handleOpenTrackingChange}
                 className="data-[state=checked]:bg-success"
