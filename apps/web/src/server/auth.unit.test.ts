@@ -171,13 +171,29 @@ describe("authOptions", () => {
       email: { verificationRequest: true },
     };
 
-    it("allows five requests, then returns NextAuth's normal URL without replacing the last code", async () => {
+    beforeEach(() => {
       const counts = new Map<string, number>();
       mocks.increment.mockImplementation(async (_script, _keys, key) => {
         const count = (counts.get(key) ?? 0) + 1;
         counts.set(key, count);
         return count;
       });
+    });
+
+    it("allows the first invited request after five self-hosted rejections", async () => {
+      mocks.env.NEXT_PUBLIC_IS_CLOUD = false;
+      mocks.userFindFirst.mockResolvedValue({ id: 1 });
+      for (let i = 0; i < 5; i++) {
+        await expect(signIn(request)).resolves.toBe(false);
+      }
+
+      mocks.inviteFindFirst.mockResolvedValue({ id: "invite_1" });
+      await expect(signIn(request)).resolves.toBe(true);
+      expect(mocks.increment).toHaveBeenCalledOnce();
+      expect(mocks.deleteCodes).toHaveBeenCalledOnce();
+    });
+
+    it("allows five requests, then returns NextAuth's normal URL without replacing the last code", async () => {
       for (let i = 0; i < 5; i++) {
         await expect(signIn(request)).resolves.toBe(true);
       }

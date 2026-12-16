@@ -190,6 +190,8 @@ function getProviders() {
 export const authOptions: NextAuthOptions = {
   callbacks: {
     signIn: async ({ user, account, email }) => {
+      if (!(await canRegisterSelfHostedUser(user.email, account))) return false;
+
       if (email?.verificationRequest && account?.type === "email") {
         const identifier = account.providerAccountId;
         if (await isEmailSignInRequestLimited(identifier)) {
@@ -202,7 +204,7 @@ export const authOptions: NextAuthOptions = {
         }
         await prepareNewEmailSignInCode(identifier);
       }
-      return canRegisterSelfHostedUser(user.email, account);
+      return true;
     },
     session: async ({ session, user }) => ({
       ...session,
