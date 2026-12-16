@@ -14,6 +14,7 @@ import { Provider } from "next-auth/providers/index";
 
 import { sendSignUpEmail } from "~/server/mailer";
 import { env } from "~/env";
+import { SIGN_IN_CODE_LENGTH } from "~/lib/zod/signin-code-schema";
 import { db } from "~/server/db";
 import {
   EMAIL_SIGNIN_WINDOW_SECONDS,
@@ -169,7 +170,9 @@ function getProviders() {
           await sendSignUpEmail(email, token, url);
         },
         async generateVerificationToken() {
-          return randomInt(36 ** 5).toString(36).padStart(5, "0");
+          return randomInt(36 ** SIGN_IN_CODE_LENGTH)
+            .toString(36)
+            .padStart(SIGN_IN_CODE_LENGTH, "0");
         },
       }),
     );
