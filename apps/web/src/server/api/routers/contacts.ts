@@ -9,6 +9,10 @@ import {
 } from "~/server/api/trpc";
 import * as contactService from "~/server/service/contact-service";
 import * as contactBookService from "~/server/service/contact-book-service";
+import * as contactSegmentService from "~/server/service/contact-segment-service";
+import { contactSegmentDefinitionSchema } from "~/lib/contact-segments";
+import { scanSegment } from "~/server/service/contact-segment-filter";
+import { previewSegment } from "~/server/service/segment-preview";
 
 export const contactsRouter = createTRPCRouter({
   getContactBooks: teamProcedure
@@ -74,9 +78,10 @@ export const contactsRouter = createTRPCRouter({
         page: z.number().optional(),
         subscribed: z.boolean().optional(),
         search: z.string().optional(),
+        segmentId: z.string().min(1).optional(),
       }),
     )
-    .query(async ({ ctx: { db }, input }) => {
+    .query(async ({ ctx: { db, contactBook }, input }) => {
       const page = input.page || 1;
       const limit = 30;
       const offset = (page - 1) * limit;
@@ -97,6 +102,18 @@ export const contactsRouter = createTRPCRouter({
           : {}),
       };
 
+      if (input.segmentId) {
+        const segment = await contactSegmentService.getSegmentForContactBook(
+          input.segmentId,
+          contactBook.id,
+        );
+        const { contacts, count } = await scanSegment(
+          whereConditions,
+          segment.filters,
+          { skip: offset, take: limit, countAll: true },
+        );
+        return { contacts, count, totalPage: Math.ceil(count / limit) };
+      }
       const countP = db.contact.count({ where: whereConditions });
 
       const contactsP = db.contact.findMany({
@@ -121,7 +138,7 @@ export const contactsRouter = createTRPCRouter({
 
       const [contacts, count] = await Promise.all([contactsP, countP]);
 
-      return { contacts, totalPage: Math.ceil(count / limit) };
+      return { contacts, count, totalPage: Math.ceil(count / limit) };
     }),
 
   addContacts: contactBookProcedure
@@ -254,9 +271,10 @@ export const contactsRouter = createTRPCRouter({
       z.object({
         subscribed: z.boolean().optional(),
         search: z.string().optional(),
+        segmentId: z.string().min(1).optional(),
       }),
     )
-    .query(async ({ ctx: { db }, input }) => {
+    .query(async ({ ctx: { db, contactBook }, input }) => {
       const whereConditions: Prisma.ContactFindManyArgs["where"] = {
         contactBookId: input.contactBookId,
         ...(input.subscribed !== undefined
@@ -273,6 +291,15 @@ export const contactsRouter = createTRPCRouter({
           : {}),
       };
 
+      if (input.segmentId) {
+        const segment = await contactSegmentService.getSegmentForContactBook(
+          input.segmentId,
+          contactBook.id,
+        );
+        return (
+          await scanSegment(whereConditions, segment.filters, { take: 100000 })
+        ).contacts;
+      }
       const contacts = await db.contact.findMany({
         where: whereConditions,
         select: {
@@ -291,5 +318,50 @@ export const contactsRouter = createTRPCRouter({
       });
 
       return contacts;
+    }),
+
+  listSegments: contactBookProcedure.query(async ({ ctx: { contactBook } }) => {
+    return contactSegmentService.listSegments(contactBook.id);
+  }),
+
+  previewSegment: contactBookProcedure
+    .input(z.object({ definition: contactSegmentDefinitionSchema }))
+    .query(async ({ ctx: { contactBook }, input }) => {
+      return previewSegment(
+        contactBook.teamId,
+        contactBook.id,
+        input.definition,
+      );
+    }),
+
+  createSegment: contactBookProcedure
+    .input(
+      z.object({
+        name: z.string().trim().min(1).max(100),
+        definition: contactSegmentDefinitionSchema,
+      }),
+    )
+    .mutation(async ({ ctx: { contactBook }, input }) => {
+      return contactSegmentService.saveSegment(contactBook, input);
+    }),
+
+  updateSegment: contactBookProcedure
+    .input(
+      z.object({
+        segmentId: z.string().min(1),
+        name: z.string().trim().min(1).max(100),
+        definition: contactSegmentDefinitionSchema,
+      }),
+    )
+    .mutation(async ({ ctx: { contactBook }, input }) => {
+      return contactSegmentService.saveSegment(contactBook, input);
+    }),
+
+  deleteSegment: contactBookProcedure
+    .input(z.object({ segmentId: z.string() }))
+    .mutation(async ({ ctx: { db, contactBook }, input }) => {
+      return db.contactSegment.delete({
+        where: { id: input.segmentId, contactBookId: contactBook.id },
+      });
     }),
 });

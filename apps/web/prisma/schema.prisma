@@ -375,6 +375,7 @@ model ContactBook {
   emoji              String    @default("📙")
   team               Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
   contacts           Contact[]
+  segments           ContactSegment[]
 
   @@index([teamId])
 }
@@ -431,6 +432,11 @@ model Campaign {
   html               String?
   content            String?
   contactBookId      String?
+  // Retain the ID even if deleted: a missing draft segment must never mean everyone.
+  contactSegmentId   String?
+  // Segmented campaigns leave contactBookId null so old workers skip them.
+  segmentBookId      String?
+  segmentSnapshot    Json?
   scheduledAt        DateTime?
   total              Int            @default(0)
   sent               Int            @default(0)
@@ -458,6 +464,20 @@ model Campaign {
 
   @@index([createdAt(sort: Desc)])
   @@index([status, scheduledAt])
+}
+
+model ContactSegment {
+  id            String   @id @default(cuid())
+  name          String
+  contactBookId String
+  filters       Json
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  contactBook ContactBook @relation(fields: [contactBookId], references: [id], onDelete: Cascade)
+
+  @@unique([contactBookId, name])
+  @@index([contactBookId, createdAt(sort: Desc)])
 }
 
 model Template {

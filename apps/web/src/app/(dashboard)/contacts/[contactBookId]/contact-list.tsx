@@ -35,6 +35,7 @@ import {
 } from "@usesend/ui/src/tooltip";
 import { UnsubscribeReason } from "@prisma/client";
 import { Download } from "lucide-react";
+import { useEffect } from "react";
 
 function sanitizeFilename(
   name: string | undefined,
@@ -83,13 +84,31 @@ export default function ContactList({
   const [page, setPage] = useUrlState("page", "1");
   const [status, setStatus] = useUrlState("status");
   const [search, setSearch] = useUrlState("search");
+  const [segmentId, setSegmentId] = useUrlState("segment");
 
   const pageNumber = Number(page);
+  const segmentsQuery = api.contacts.listSegments.useQuery({ contactBookId });
+
+  useEffect(() => {
+    if (!segmentId || !segmentsQuery.data) {
+      return;
+    }
+
+    const segmentExists = segmentsQuery.data.some(
+      (segment) => segment.id === segmentId,
+    );
+
+    if (!segmentExists) {
+      setSegmentId(null);
+      setPage("1");
+    }
+  }, [segmentId, segmentsQuery.data, setSegmentId, setPage]);
 
   const contactsQuery = api.contacts.contacts.useQuery({
     contactBookId,
     page: pageNumber,
     search: search ?? undefined,
+    segmentId: segmentId ?? undefined,
     subscribed:
       status === "Subscribed"
         ? true
@@ -108,10 +127,16 @@ export default function ContactList({
     setPage("1");
   };
 
+  const handleSegmentChange = (value: string) => {
+    setSegmentId(value === "all" ? null : value);
+    setPage("1");
+  };
+
   const exportQuery = api.contacts.exportContacts.useQuery(
     {
       contactBookId,
       search: search ?? undefined,
+      segmentId: segmentId ?? undefined,
       subscribed:
         status === "Subscribed"
           ? true
@@ -191,7 +216,7 @@ export default function ContactList({
   return (
     <TooltipProvider>
       <div className="mt-10 flex flex-col gap-4">
-        <div className="flex justify-between items-center">
+        <div className="flex flex-wrap gap-2 justify-between items-center">
           <div>
             <Input
               placeholder="Search by email or name"
@@ -200,7 +225,32 @@ export default function ContactList({
               onChange={(e) => debouncedSearch(e.target.value)}
             />
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Select
+              value={segmentId ?? "all"}
+              onValueChange={handleSegmentChange}
+            >
+              <SelectTrigger
+                className="w-[220px]"
+                aria-label="Filter contacts by segment"
+              >
+                <span className="truncate">
+                  {segmentId
+                    ? (segmentsQuery.data?.find(
+                        (segment) => segment.id === segmentId,
+                      )?.name ?? "Segment")
+                    : "All segments"}
+                </span>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All segments</SelectItem>
+                {segmentsQuery.data?.map((segment) => (
+                  <SelectItem key={segment.id} value={segment.id}>
+                    {segment.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Select value={status ?? "All"} onValueChange={handleStatusChange}>
               <SelectTrigger className="w-[180px] capitalize">
                 {status || "All statuses"}
@@ -235,6 +285,11 @@ export default function ContactList({
             </Button>
           </div>
         </div>
+        {segmentId && contactsQuery.data && (
+          <p className="text-sm text-muted-foreground">
+            {contactsQuery.data.count.toLocaleString()} matching contacts
+          </p>
+        )}
         <div className="flex flex-col rounded-xl border border-broder shadow">
           <Table className="">
             <TableHeader className="">

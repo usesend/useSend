@@ -16,6 +16,7 @@ import { Queue, Worker } from "bullmq";
 import { getRedis, BULL_PREFIX } from "../redis";
 import {
   CAMPAIGN_BATCH_QUEUE,
+  SEGMENT_BATCH_QUEUE,
   DEFAULT_QUEUE_OPTIONS,
 } from "../queue/queue-constants";
 import { logger } from "../logger/log";
@@ -28,6 +29,11 @@ import {
   validateApiKeyDomainAccess,
   validateDomainFromEmail,
 } from "./domain-service";
+import { getCampaignSegment } from "~/server/service/contact-segment-service";
+import {
+  countAudience,
+  scanSegment,
+} from "~/server/service/contact-segment-filter";
 import {
   BUILT_IN_CONTACT_VARIABLES,
   createCaseInsensitiveVariableValues,
@@ -120,6 +126,57 @@ async function prepareCampaignHtml(
   }
 
   throw new Error("No content added for campaign");
+}
+
+export async function getCampaignAudienceContext(
+  campaign: Campaign,
+  processingBatch = false,
+) {
+  const contactBookId = campaign.segmentBookId ?? campaign.contactBookId;
+  if (!contactBookId) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "No contact book found for campaign",
+    });
+  }
+
+  const contactBook = await db.contactBook.findUnique({
+    where: { id: contactBookId, teamId: campaign.teamId },
+    select: { variables: true },
+  });
+
+  if (!contactBook && !processingBatch) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "Contact book not found",
+    });
+  }
+
+  const segment = contactBook ? await getCampaignSegment(campaign) : null;
+  const contactWhere: Prisma.ContactWhereInput = {
+    contactBookId,
+    subscribed: true,
+  };
+
+  const allowedVariables = [
+    ...BUILT_IN_CONTACT_VARIABLES,
+    ...(contactBook?.variables ?? []),
+  ];
+
+  return {
+    allowedVariables,
+    contactWhere,
+    segment,
+    bookDeleted: !contactBook,
+  };
+}
+
+// An editor may have changed the draft while we rendered or counted. Only
+// commit the schedule for the exact audience we read, under the Guard lock.
+function scheduleWhere(campaign: Campaign) {
+  const { id, status, contactBookId, segmentBookId, contactSegmentId } =
+    campaign;
+  return { id, status, contactBookId, segmentBookId, contactSegmentId };
 }
 
 async function renderCampaignHtmlForContact({
@@ -235,7 +292,10 @@ export async function createCampaignFromApi({
       JSON.parse(content);
     } catch (error) {
       logger.error(
-        { teamId, errorName: error instanceof Error ? error.name : "UnknownError" },
+        {
+          teamId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        },
         "Invalid campaign content JSON from API",
       );
       throw new UnsendApiError({
@@ -378,10 +438,6 @@ export async function sendCampaign(id: string) {
   campaign = prepared.campaign;
   const html = prepared.html;
 
-  if (!campaign.contactBookId) {
-    throw new Error("No contact book found for campaign");
-  }
-
   if (!html) {
     throw new Error("No HTML content for campaign");
   }
@@ -395,10 +451,9 @@ export async function sendCampaign(id: string) {
     throw new Error("Campaign must include an unsubscribe link before sending");
   }
 
-  // Count subscribed contacts for total, don't load all into memory
-  const total = await db.contact.count({
-    where: { contactBookId: campaign.contactBookId, subscribed: true },
-  });
+  const { contactWhere, segment } = await getCampaignAudienceContext(campaign);
+
+  const total = await countAudience(contactWhere, segment?.filters);
 
   // Mark as scheduled (or keep running if already running), set totals and scheduledAt if not set
   const reviewHoldUntil = await reviewHoldFor(campaign.teamId);
@@ -407,9 +462,10 @@ export async function sendCampaign(id: string) {
   await db.$transaction(async (tx) => {
     await lockTeamAndCheckNotStopped(tx, campaign.teamId, id);
     await tx.campaign.update({
-      where: { id },
+      where: scheduleWhere(campaign),
       data: {
         status: "SCHEDULED",
+        segmentSnapshot: segment ?? undefined,
         total,
         scheduledAt,
         lastCursor,
@@ -421,7 +477,7 @@ export async function sendCampaign(id: string) {
   // Sending is an explicit choice: clear a batch that failed long ago, so the
   // scheduler doesn't pause the campaign because of it (after the update, as
   // in scheduleCampaign).
-  await CampaignBatchService.clearFailedBatch(id);
+  await CampaignBatchService.clearFailedBatch(id, campaign.contactSegmentId);
 
   // Kick off first batch immediately (idempotent by jobId)
   await CampaignBatchService.queueBatch({
@@ -435,11 +491,13 @@ export async function scheduleCampaign({
   teamId,
   scheduledAt: scheduledAtInput,
   batchSize,
+  expectedAudience,
 }: {
   campaignId: string;
   teamId: number;
   scheduledAt?: Date | string;
   batchSize?: number;
+  expectedAudience?: Pick<Campaign, "contactBookId" | "contactSegmentId">;
 }) {
   let campaign = await db.campaign.findUnique({
     where: { id: campaignId, teamId },
@@ -463,13 +521,6 @@ export async function scheduleCampaign({
     });
   }
 
-  if (!campaign.contactBookId) {
-    throw new UnsendApiError({
-      code: "BAD_REQUEST",
-      message: "No contact book found for campaign",
-    });
-  }
-
   if (!html) {
     throw new UnsendApiError({
       code: "BAD_REQUEST",
@@ -488,10 +539,20 @@ export async function scheduleCampaign({
     });
   }
 
-  // Count subscribed contacts for total
-  const total = await db.contact.count({
-    where: { contactBookId: campaign.contactBookId, subscribed: true },
-  });
+  if (
+    expectedAudience &&
+    ((campaign.segmentBookId ?? campaign.contactBookId) !==
+      expectedAudience.contactBookId ||
+      campaign.contactSegmentId !== expectedAudience.contactSegmentId)
+  ) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "The audience changed. Refresh and check it before scheduling.",
+    });
+  }
+  const { contactWhere, segment } = await getCampaignAudienceContext(campaign);
+
+  const total = await countAudience(contactWhere, segment?.filters);
 
   if (total === 0) {
     throw new UnsendApiError({
@@ -514,9 +575,10 @@ export async function scheduleCampaign({
   await db.$transaction(async (tx) => {
     await lockTeamAndCheckNotStopped(tx, teamId, campaignId);
     await tx.campaign.update({
-      where: { id: campaignId },
+      where: scheduleWhere(campaign),
       data: {
         status: "SCHEDULED",
+        segmentSnapshot: segment ?? undefined,
         scheduledAt,
         total,
         ...(batchSize ? { batchSize } : {}),
@@ -530,7 +592,10 @@ export async function scheduleCampaign({
   // the scheduler doesn't pause the campaign because of it. This runs after the
   // new schedule is saved, so the scheduler can't start an early batch in
   // between. If it fails, the worst case is the campaign gets paused, not sent.
-  await CampaignBatchService.clearFailedBatch(campaign.id);
+  await CampaignBatchService.clearFailedBatch(
+    campaign.id,
+    campaign.contactSegmentId,
+  );
 
   return { ok: true };
 }
@@ -629,7 +694,10 @@ export async function resumeCampaign({
 
   // Resuming is an explicit choice, so it also clears a batch that failed long
   // ago and that the scheduler no longer retries on its own.
-  await CampaignBatchService.clearFailedBatch(campaignId);
+  await CampaignBatchService.clearFailedBatch(
+    campaignId,
+    campaign.contactSegmentId,
+  );
 
   const status =
     campaign.scheduledAt && campaign.scheduledAt.getTime() > Date.now()
@@ -668,6 +736,7 @@ export async function guardReviewCampaign(
       id: true,
       teamId: true,
       name: true,
+      contactSegmentId: true,
       status: true,
       guardStoppedAt: true,
       reviewHoldUntil: true,
@@ -756,7 +825,10 @@ export async function guardReviewCampaign(
   if (campaign.guardStoppedAt) {
     // As in resume and schedule: an explicit restart clears a batch that
     // failed long ago, so the scheduler doesn't pause it again for that.
-    await CampaignBatchService.clearFailedBatch(campaignId);
+    await CampaignBatchService.clearFailedBatch(
+      campaignId,
+      campaign.contactSegmentId,
+    );
   }
 
   return db.$transaction(async (tx) => {
@@ -913,6 +985,7 @@ export async function adminReleaseCampaign(campaignId: string, actor: string) {
       id: true,
       teamId: true,
       name: true,
+      contactSegmentId: true,
       guardStoppedAt: true,
       team: { select: { name: true } },
     },
@@ -924,7 +997,10 @@ export async function adminReleaseCampaign(campaignId: string, actor: string) {
   const { teamId } = campaign;
 
   // As in resume: an explicit restart clears a batch that failed long ago.
-  await CampaignBatchService.clearFailedBatch(campaignId);
+  await CampaignBatchService.clearFailedBatch(
+    campaignId,
+    campaign.contactSegmentId,
+  );
 
   await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${teamId} FOR UPDATE`;
@@ -939,9 +1015,14 @@ export async function adminReleaseCampaign(campaignId: string, actor: string) {
     }
     const { count } = await tx.campaign.updateMany({
       where: { id: campaignId, guardStoppedAt: { not: null } },
-      data: { status: "SCHEDULED", guardStoppedAt: null, reviewHoldUntil: null },
+      data: {
+        status: "SCHEDULED",
+        guardStoppedAt: null,
+        reviewHoldUntil: null,
+      },
     });
-    if (count === 0) throw new GuardConflictError("This campaign isn't on hold");
+    if (count === 0)
+      throw new GuardConflictError("This campaign isn't on hold");
     await tx.teamAction.create({
       data: {
         teamId,
@@ -1499,204 +1580,232 @@ export class CampaignBatchService {
     },
   );
 
-  static worker = new Worker(
-    CAMPAIGN_BATCH_QUEUE,
-    createWorkerHandler(async (job: CampaignBatchJob) => {
-      const { campaignId } = job.data;
+  private static segmentQueue = new Queue<CampaignBatchJob>(
+    SEGMENT_BATCH_QUEUE,
+    {
+      connection: getRedis(),
+      prefix: BULL_PREFIX,
+      skipVersionCheck: true,
+    },
+  );
 
-      const campaign = await db.campaign.findUnique({
-        where: { id: campaignId },
-      });
-      if (!campaign) return;
-      if (!campaign.contactBookId) return;
+  private static createWorker(queueName: string) {
+    const worker = new Worker(
+      queueName,
+      createWorkerHandler(async (job: CampaignBatchJob) => {
+        const { campaignId } = job.data;
 
-      // Skip paused campaigns, and ones the Guard stopped
-      if (campaign.status === "PAUSED" || campaign.guardStoppedAt) return;
-
-      // A new team's campaign waits for the Guard's check, for a few minutes
-      // at most; the scheduler queues it again on its next tick.
-      if (isReviewHeld(campaign)) return;
-
-      // Respect scheduledAt if set
-      if (campaign.scheduledAt && campaign.scheduledAt.getTime() > Date.now())
-        return;
-
-      // First touch moves SCHEDULED -> RUNNING, only if nothing paused or
-      // stopped it since it was read above.
-      if (campaign.status === "SCHEDULED") {
-        const now = new Date();
-        const { count } = await db.campaign.updateMany({
-          where: {
-            id: campaignId,
-            status: "SCHEDULED",
-            guardStoppedAt: null,
-            OR: [{ reviewHoldUntil: null }, { reviewHoldUntil: { lte: now } }],
-          },
-          data: { status: "RUNNING" },
+        const campaign = await db.campaign.findUnique({
+          where: { id: campaignId },
         });
-        if (count === 0) {
-          const current = await db.campaign.findUnique({
-            where: { id: campaignId },
-            select: {
-              status: true,
-              guardStoppedAt: true,
-              reviewHoldUntil: true,
+        if (!campaign) return;
+        // Old schedulers can enqueue legacy jobs during a rolling deploy. Only
+        // one queue may process a campaign, even when both versions are running.
+        if (!!campaign.contactSegmentId !== (queueName === SEGMENT_BATCH_QUEUE))
+          return;
+        if (!campaign.contactBookId && !campaign.segmentBookId) return;
+
+        // A queued job is never permission to send a draft or a paused campaign.
+        if (
+          (campaign.status !== "SCHEDULED" && campaign.status !== "RUNNING") ||
+          campaign.guardStoppedAt
+        )
+          return;
+
+        // A new team's campaign waits for the Guard's check, for a few minutes
+        // at most; the scheduler queues it again on its next tick.
+        if (isReviewHeld(campaign)) return;
+
+        // Respect scheduledAt if set
+        if (campaign.scheduledAt && campaign.scheduledAt.getTime() > Date.now())
+          return;
+
+        // First touch moves SCHEDULED -> RUNNING, only if nothing paused or
+        // stopped it since it was read above.
+        if (campaign.status === "SCHEDULED") {
+          const now = new Date();
+          const { count } = await db.campaign.updateMany({
+            where: {
+              id: campaignId,
+              status: "SCHEDULED",
+              guardStoppedAt: null,
+              OR: [
+                { reviewHoldUntil: null },
+                { reviewHoldUntil: { lte: now } },
+              ],
             },
+            data: { status: "RUNNING" },
           });
-          if (
-            current?.status !== "RUNNING" ||
-            current.guardStoppedAt ||
-            isReviewHeld(current)
-          ) {
-            return;
+          if (count === 0) {
+            const current = await db.campaign.findUnique({
+              where: { id: campaignId },
+              select: {
+                status: true,
+                guardStoppedAt: true,
+                reviewHoldUntil: true,
+              },
+            });
+            if (
+              current?.status !== "RUNNING" ||
+              current.guardStoppedAt ||
+              isReviewHeld(current)
+            ) {
+              return;
+            }
           }
         }
-      }
 
-      const batchSize = campaign.batchSize ?? 500;
+        const batchSize = campaign.batchSize ?? 500;
+        const { allowedVariables, contactWhere, segment, bookDeleted } =
+          await getCampaignAudienceContext(campaign, true);
+        const pagination: any = {
+          take: batchSize,
+          orderBy: { id: "asc" as const },
+        };
+        if (campaign.lastCursor) {
+          pagination.cursor = { id: campaign.lastCursor };
+          pagination.skip = 1; // do not include the cursor row
+        }
 
-      const where = {
-        contactBookId: campaign.contactBookId,
-        subscribed: true,
-      } as const;
-      const pagination: any = {
-        take: batchSize,
-        orderBy: { id: "asc" as const },
-      };
-      if (campaign.lastCursor) {
-        pagination.cursor = { id: campaign.lastCursor };
-        pagination.skip = 1; // do not include the cursor row
-      }
+        const contacts = bookDeleted
+          ? []
+          : segment
+            ? (
+                await scanSegment(contactWhere, segment.filters, {
+                  after: campaign.lastCursor,
+                  take: batchSize,
+                })
+              ).contacts
+            : await db.contact.findMany({
+                where: contactWhere,
+                ...pagination,
+              });
 
-      const contacts = await db.contact.findMany({ where, ...pagination });
-
-      const contactBook = await db.contactBook.findUnique({
-        where: { id: campaign.contactBookId },
-        select: { variables: true },
-      });
-
-      const allowedVariables = [
-        ...BUILT_IN_CONTACT_VARIABLES,
-        ...(contactBook?.variables ?? []),
-      ];
-
-      if (contacts.length === 0) {
-        // No more contacts -> mark SENT
-        await db.campaign.update({
-          where: { id: campaignId },
-          data: { status: "SENT" },
-        });
-        return;
-      }
-
-      // Fetch domain for region and id
-      const domain = await db.domain.findUnique({
-        where: { id: campaign.domainId },
-      });
-      if (!domain) return;
-
-      // Bulk existence check to avoid duplicates while unique is not enforced
-      const existing = await db.campaignEmail.findMany({
-        where: {
-          campaignId: campaign.id,
-          contactId: { in: contacts.map((c) => c.id) },
-        },
-        select: { contactId: true },
-      });
-      const existingSet = new Set(existing.map((e) => e.contactId));
-
-      // Process each contact in this batch
-      for (const contact of contacts) {
-        if (existingSet.has(contact.id)) continue;
-
-        try {
-          await processContactEmail({
-            contact,
-            campaign,
-            allowedVariables,
-            emailConfig: {
-              from: campaign.from,
-              subject: campaign.subject,
-              replyTo: Array.isArray(campaign.replyTo) ? campaign.replyTo : [],
-              cc: Array.isArray(campaign.cc) ? campaign.cc : [],
-              bcc: Array.isArray(campaign.bcc) ? campaign.bcc : [],
-              teamId: campaign.teamId,
-              campaignId: campaign.id,
-              previewText: campaign.previewText ?? undefined,
-              domainId: domain.id,
-              region: domain.region,
-            },
+        if (contacts.length === 0) {
+          // No more contacts -> mark SENT
+          await db.campaign.update({
+            where: { id: campaignId },
+            data: { status: "SENT" },
           });
-        } catch (err) {
-          logger.error(
-            {
-              errorName: err instanceof Error ? err.name : "UnknownError",
-              contactId: contact.id,
-              campaignId,
-            },
-            "Failed to process contact; skipping to next",
-          );
+          return;
+        }
+
+        // Fetch domain for region and id
+        const domain = await db.domain.findUnique({
+          where: { id: campaign.domainId },
+        });
+        if (!domain) return;
+
+        // Bulk existence check to avoid duplicates while unique is not enforced
+        const existing = await db.campaignEmail.findMany({
+          where: {
+            campaignId: campaign.id,
+            contactId: { in: contacts.map((c) => c.id) },
+          },
+          select: { contactId: true },
+        });
+        const existingSet = new Set(existing.map((e) => e.contactId));
+
+        // Process each contact in this batch
+        for (const contact of contacts) {
+          if (existingSet.has(contact.id)) continue;
+
           try {
-            await recordCampaignContactFailure({
+            await processContactEmail({
               contact,
               campaign,
+              allowedVariables,
               emailConfig: {
+                from: campaign.from,
+                subject: campaign.subject,
                 replyTo: Array.isArray(campaign.replyTo)
                   ? campaign.replyTo
                   : [],
                 cc: Array.isArray(campaign.cc) ? campaign.cc : [],
                 bcc: Array.isArray(campaign.bcc) ? campaign.bcc : [],
                 teamId: campaign.teamId,
+                campaignId: campaign.id,
+                previewText: campaign.previewText ?? undefined,
                 domainId: domain.id,
+                region: domain.region,
               },
-              error: err,
             });
-          } catch (recordErr) {
+          } catch (err) {
             logger.error(
               {
-                errorName:
-                  recordErr instanceof Error ? recordErr.name : "UnknownError",
+                errorName: err instanceof Error ? err.name : "UnknownError",
                 contactId: contact.id,
                 campaignId,
               },
-              "Failed to record campaign contact failure; skipping to next",
+              "Failed to process contact; skipping to next",
             );
+            try {
+              await recordCampaignContactFailure({
+                contact,
+                campaign,
+                emailConfig: {
+                  replyTo: Array.isArray(campaign.replyTo)
+                    ? campaign.replyTo
+                    : [],
+                  cc: Array.isArray(campaign.cc) ? campaign.cc : [],
+                  bcc: Array.isArray(campaign.bcc) ? campaign.bcc : [],
+                  teamId: campaign.teamId,
+                  domainId: domain.id,
+                },
+                error: err,
+              });
+            } catch (recordErr) {
+              logger.error(
+                {
+                  errorName:
+                    recordErr instanceof Error
+                      ? recordErr.name
+                      : "UnknownError",
+                  contactId: contact.id,
+                  campaignId,
+                },
+                "Failed to record campaign contact failure; skipping to next",
+              );
+            }
           }
         }
-      }
 
-      // Advance cursor and timestamp
-      const newCursor = contacts[contacts.length - 1]?.id;
-      await db.campaign.update({
-        where: { id: campaignId },
-        data: { lastCursor: newCursor, lastSentAt: new Date() },
-      });
-    }),
-    {
-      connection: getRedis(),
-      concurrency: 20,
-      prefix: BULL_PREFIX,
-      skipVersionCheck: true,
-    },
-  );
+        // Advance cursor and timestamp
+        const newCursor = contacts[contacts.length - 1]?.id;
+        await db.campaign.update({
+          where: { id: campaignId },
+          data: { lastCursor: newCursor, lastSentAt: new Date() },
+        });
+      }),
+      {
+        connection: getRedis(),
+        concurrency: 20,
+        prefix: BULL_PREFIX,
+        skipVersionCheck: true,
+      },
+    );
 
-  static {
-    this.worker.on("failed", (job, err) => {
+    worker.on("failed", (job, err) => {
       logger.error(
         { err, campaignId: job?.data?.campaignId, jobId: job?.id },
         "[CampaignBatchService]: Campaign batch failed; the scheduler retries it after a minute if the campaign is still running",
       );
     });
+    return worker;
   }
 
-  static async hasFailedBatch(campaignId: string) {
-    const job = await this.batchQueue.getJob(campaignBatchJobId(campaignId));
+  static worker = this.createWorker(CAMPAIGN_BATCH_QUEUE);
+  static segmentWorker = this.createWorker(SEGMENT_BATCH_QUEUE);
+
+  static async hasFailedBatch(campaignId: string, queue = this.batchQueue) {
+    const job = await queue.getJob(campaignBatchJobId(campaignId));
     return Boolean(job && (await job.isFailed()));
   }
 
   /** Removes a kept failed batch job for a campaign, if there is one. */
-  static async clearFailedBatch(campaignId: string) {
-    const job = await this.batchQueue.getJob(campaignBatchJobId(campaignId));
+  static async clearFailedBatch(campaignId: string, segmentId?: string | null) {
+    const queue = segmentId ? this.segmentQueue : this.batchQueue;
+    const job = await queue.getJob(campaignBatchJobId(campaignId));
     if (job && (await job.isFailed())) {
       await job.remove();
       logger.info(
@@ -1717,6 +1826,7 @@ export class CampaignBatchService {
     // Pausing below only applies if updatedAt is unchanged since, an optimistic
     // guard against undoing a resume or reschedule made at the same moment.
     let seenUpdatedAt: Date | undefined;
+    let queue: Queue<CampaignBatchJob>;
 
     // Defensive check: avoid enqueue if window not elapsed (scheduler already enforces)
     try {
@@ -1724,12 +1834,14 @@ export class CampaignBatchService {
         where: { id: campaignId },
         select: {
           lastSentAt: true,
+          contactSegmentId: true,
           batchWindowMinutes: true,
           status: true,
           updatedAt: true,
         },
       });
       if (!campaign) return;
+      queue = campaign.contactSegmentId ? this.segmentQueue : this.batchQueue;
       seenUpdatedAt = campaign.updatedAt;
       if (campaign.status === "PAUSED" || campaign.status === "SENT") return;
       const windowMin = campaign.batchWindowMinutes ?? 0;
@@ -1747,14 +1859,15 @@ export class CampaignBatchService {
     } catch (err) {
       logger.warn(
         { err, campaignId },
-        "Failed defensive window check; proceeding to enqueue",
+        "Failed to resolve campaign queue; retry on next tick",
       );
+      return;
     }
 
     // A plain add() would do nothing after a failed batch: BullMQ keeps the
     // failed job under this fixed id for 30 days, and the campaign would stop.
     const result = await requeueJob(
-      this.batchQueue,
+      queue,
       `campaign-${campaignId}`,
       { campaignId, teamId },
       { jobId: campaignBatchJobId(campaignId), ...DEFAULT_QUEUE_OPTIONS },
@@ -1778,7 +1891,7 @@ export class CampaignBatchService {
       // failed batch, and that must win. (A clear landing in the moment between
       // this check and the update below can still pause the campaign; that is
       // safe, as nothing is sent, and the owner can resume it.)
-      (await this.hasFailedBatch(campaignId))
+      (await this.hasFailedBatch(campaignId, queue))
     ) {
       // Pause in the database, not just skip: BullMQ deletes the failed job
       // after 30 days, and the campaign would then restart on the next tick.
