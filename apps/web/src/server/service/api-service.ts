@@ -4,16 +4,19 @@ import { randomBytes } from "crypto";
 import { smallNanoid } from "../nanoid";
 import { createSecureHash, verifySecureHash } from "../crypto";
 import { logger } from "../logger/log";
+import { env } from "~/env";
 
 export async function addApiKey({
   name,
   permission,
   teamId,
+  actorUserId,
   domainId,
 }: {
   name: string;
   permission: ApiPermission;
   teamId: number;
+  actorUserId?: number;
   domainId?: number;
 }) {
   try {
@@ -38,16 +41,31 @@ export async function addApiKey({
 
     const apiKey = `us_${clientId}_${token}`;
 
-    await db.apiKey.create({
-      data: {
-        name,
-        permission: permission,
-        teamId,
-        domainId,
-        tokenHash: hashedToken,
-        partialToken: `${apiKey.slice(0, 6)}...${apiKey.slice(-3)}`,
-        clientId,
-      },
+    const data = {
+      name,
+      permission,
+      teamId,
+      domainId,
+      tokenHash: hashedToken,
+      partialToken: `${apiKey.slice(0, 6)}...${apiKey.slice(-3)}`,
+      clientId,
+    };
+    if (!env.NEXT_PUBLIC_IS_CLOUD) {
+      await db.apiKey.create({ data });
+      return apiKey;
+    }
+
+    await db.$transaction(async (tx) => {
+      const key = await tx.apiKey.create({ data, select: { id: true } });
+      await tx.teamAction.create({
+        data: {
+          teamId,
+          action: "ALERT",
+          actor: actorUserId === undefined ? "system" : `user:${actorUserId}`,
+          reason: `Created API key #${key.id}`,
+          details: { scope: "apiKey", apiKeyId: key.id, permission },
+        },
+      });
     });
     return apiKey;
   } catch (error) {

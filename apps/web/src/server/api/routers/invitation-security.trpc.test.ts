@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockDb, mockCheckTeamMemberLimit } = vi.hoisted(() => ({
+const { mockDb, mockCheckTeamMemberLimit, mockEnv } = vi.hoisted(() => ({
+  mockEnv: { NEXT_PUBLIC_IS_CLOUD: true },
   mockCheckTeamMemberLimit: vi.fn(),
   mockDb: {
     teamInvite: {
@@ -11,6 +12,7 @@ const { mockDb, mockCheckTeamMemberLimit } = vi.hoisted(() => ({
     teamUser: {
       create: vi.fn(),
     },
+    teamAction: { create: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -18,6 +20,7 @@ const { mockDb, mockCheckTeamMemberLimit } = vi.hoisted(() => ({
 vi.mock("~/server/db", () => ({
   db: mockDb,
 }));
+vi.mock("~/env", () => ({ env: mockEnv }));
 
 vi.mock("~/server/service/limit-service", () => ({
   LimitService: { checkTeamMemberLimit: mockCheckTeamMemberLimit },
@@ -60,10 +63,12 @@ const emailFilter = (email: string) => ({
 
 describe("invitationRouter is bound to the invited email", () => {
   beforeEach(() => {
+    mockEnv.NEXT_PUBLIC_IS_CLOUD = true;
     mockDb.teamInvite.findFirst.mockReset();
     mockDb.teamInvite.findMany.mockReset();
     mockDb.teamInvite.delete.mockReset();
     mockDb.teamUser.create.mockReset();
+    mockDb.teamAction.create.mockReset();
     mockDb.$transaction.mockReset();
     mockDb.$transaction.mockResolvedValue([]);
     mockCheckTeamMemberLimit.mockReset();
@@ -84,6 +89,7 @@ describe("invitationRouter is bound to the invited email", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
     expect(mockCheckTeamMemberLimit).toHaveBeenCalledWith(3);
+    expect(mockDb.teamAction.create).not.toHaveBeenCalled();
     expect(mockDb.$transaction).not.toHaveBeenCalled();
   });
 
@@ -129,7 +135,32 @@ describe("invitationRouter is bound to the invited email", () => {
     expect(mockDb.teamInvite.delete).toHaveBeenCalledWith({
       where: { id: "inv_1" },
     });
+    expect(mockDb.teamAction.create).toHaveBeenCalledWith({
+      data: {
+        teamId: 3,
+        action: "ALERT",
+        actor: "user:7",
+        reason: "Joined the team as ADMIN",
+        details: { scope: "teamMember", role: "ADMIN" },
+      },
+    });
     expect(mockDb.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps self-hosted invitation acceptance free of extra audit writes", async () => {
+    mockEnv.NEXT_PUBLIC_IS_CLOUD = false;
+    mockDb.teamInvite.findFirst.mockResolvedValue({
+      id: "inv_1",
+      teamId: 3,
+      role: "MEMBER",
+      email: "member@example.com",
+    });
+    await expect(
+      createCaller(getContext()).acceptTeamInvite({ inviteId: "inv_1" }),
+    ).resolves.toBe(true);
+    expect(mockDb.teamAction.create).not.toHaveBeenCalled();
+    expect(mockDb.teamUser.create).toHaveBeenCalledOnce();
+    expect(mockDb.teamInvite.delete).toHaveBeenCalledOnce();
   });
 
   it("only lists invites for the signed-in email, even with an invite id", async () => {

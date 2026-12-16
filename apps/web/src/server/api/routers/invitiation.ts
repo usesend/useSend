@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { env } from "~/env";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { LimitService } from "~/server/service/limit-service";
@@ -102,6 +103,19 @@ export const invitationRouter = createTRPCRouter({
               id: invite.id,
             },
           }),
+          ...(env.NEXT_PUBLIC_IS_CLOUD
+            ? [
+                ctx.db.teamAction.create({
+                  data: {
+                    teamId: invite.teamId,
+                    action: "ALERT",
+                    actor: `user:${ctx.session.user.id}`,
+                    reason: `Joined the team as ${invite.role}`,
+                    details: { scope: "teamMember", role: invite.role },
+                  },
+                }),
+              ]
+            : []),
         ]);
       });
       // No need to invalidate cache here again

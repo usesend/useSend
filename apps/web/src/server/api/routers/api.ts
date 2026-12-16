@@ -26,6 +26,7 @@ export const apiRouter = createTRPCRouter({
         name: input.name,
         permission: input.permission,
         teamId: ctx.team.id,
+        actorUserId: ctx.session.user.id,
         domainId: input.domainId,
       });
     }),

@@ -6,7 +6,8 @@ let warnedUnmatchedAdminEmail = false;
 
 /**
  * Platform admins manage instance-wide settings (SES configuration, teams,
- * waitlist). When ADMIN_EMAIL is set, only that user is admin. Without it, a
+ * waitlist). Cloud admins must have a verified email.
+ * When ADMIN_EMAIL is set, only that user is admin. Without it, a
  * self-hosted instance falls back to its first registered user, and cloud has
  * no admin.
  *
@@ -17,7 +18,10 @@ let warnedUnmatchedAdminEmail = false;
 export async function isPlatformAdmin(user: {
   id: number;
   email?: string | null;
+  emailVerified?: boolean;
 }) {
+  if (env.NEXT_PUBLIC_IS_CLOUD && !user.emailVerified) return false;
+
   if (env.ADMIN_EMAIL) {
     if (user.email === env.ADMIN_EMAIL) {
       return true;
