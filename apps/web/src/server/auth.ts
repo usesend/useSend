@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { PrismaAdapter } from "@auth/prisma-adapter";
+import { isDisposableDomain } from "fakeout";
 import { cookies } from "next/headers";
 import {
   getServerSession,
@@ -15,6 +16,7 @@ import { Provider } from "next-auth/providers/index";
 
 import { sendSignUpEmail } from "~/server/mailer";
 import { env } from "~/env";
+import { SIGN_IN_CODE_LENGTH } from "~/lib/zod/signin-code-schema";
 import { db } from "~/server/db";
 import {
   EMAIL_SIGNIN_WINDOW_SECONDS,
@@ -26,6 +28,19 @@ import { isPlatformAdmin } from "~/server/platform-admin";
 import { logger } from "~/server/logger/log";
 
 const GITHUB_OAUTH_ISSUER = "https://github.com/login/oauth";
+
+function isDisposableSignInEmail(identifier: string) {
+  let domain = identifier
+    .slice(identifier.lastIndexOf("@") + 1)
+    .trim()
+    .replace(/\.$/, "");
+  // Check each parent at a label boundary, so subdomains match but lookalikes don't.
+  while (domain.includes(".")) {
+    if (isDisposableDomain(domain)) return true;
+    domain = domain.slice(domain.indexOf(".") + 1);
+  }
+  return false;
+}
 
 /**
  * PostgreSQL advisory-lock namespace for self-hosted user creation.
@@ -231,7 +246,9 @@ export function getProviders() {
           await sendSignUpEmail(email, token, url);
         },
         async generateVerificationToken() {
-          return randomInt(36 ** 5).toString(36).padStart(5, "0");
+          return randomInt(36 ** SIGN_IN_CODE_LENGTH)
+            .toString(36)
+            .padStart(SIGN_IN_CODE_LENGTH, "0");
         },
       }),
     );
@@ -293,7 +310,10 @@ export const authOptions: NextAuthOptions = {
 
       if (email?.verificationRequest && account?.type === "email") {
         const identifier = account.providerAccountId;
-        if (await isEmailSignInRequestLimited(identifier)) {
+        if (
+          isDisposableSignInEmail(identifier) ||
+          (await isEmailSignInRequestLimited(identifier))
+        ) {
           return emailVerificationRequestUrl();
         }
         await prepareNewEmailSignInCode(identifier);

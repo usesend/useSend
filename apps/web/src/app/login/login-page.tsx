@@ -26,18 +26,13 @@ import { BuiltInProviderType } from "next-auth/providers/index";
 import Spinner from "@usesend/ui/src/spinner";
 import Link from "next/link";
 import { useSearchParams as useNextSearchParams } from "next/navigation";
+import { otpSchema, SIGN_IN_CODE_LENGTH } from "~/lib/zod/signin-code-schema";
 import { GENERIC_AUTH_ERROR_MESSAGE, getAuthErrorMessage } from "./auth-error";
 
 const emailSchema = z.object({
   email: z
     .string({ required_error: "Email is required" })
     .email({ message: "Invalid email" }),
-});
-
-const otpSchema = z.object({
-  otp: z
-    .string({ required_error: "OTP is required" })
-    .length(5, { message: "Invalid OTP" }),
 });
 
 const providerSvgs = {
@@ -127,7 +122,7 @@ export default function LoginPage({
       : `${callbackUrl}/dashboard`;
     window.location.href = `/api/auth/callback/email?email=${encodeURIComponent(
       email.toLowerCase(),
-    )}&token=${values.otp.toLowerCase()}&callbackUrl=${encodeURIComponent(finalCallbackUrl)}`;
+    )}&token=${values.otp}&callbackUrl=${encodeURIComponent(finalCallbackUrl)}`;
   }
 
   const emailProvider = providers?.find(
@@ -150,8 +145,8 @@ export default function LoginPage({
   };
 
   return (
-    <main className="h-screen flex justify-center items-center">
-      <div className="flex flex-col gap-6">
+    <main className="min-h-screen flex justify-center items-center p-4">
+      <div className="flex w-full max-w-[416px] flex-col gap-6">
         <Image
           src={"/logo-squircle.png"}
           alt="useSend"
@@ -174,12 +169,9 @@ export default function LoginPage({
           </p>
         </div>
 
-        <div className="flex flex-col gap-8 mt-8 border p-8 rounded-lg shadow">
+        <div className="flex flex-col gap-8 mt-8 border p-4 sm:p-8 rounded-lg shadow">
           {authErrorMessage ? (
-            <p
-              role="alert"
-              className="w-[350px] text-center text-sm text-destructive"
-            >
+            <p role="alert" className="text-center text-sm text-destructive">
               {authErrorMessage}
             </p>
           ) : null}
@@ -189,7 +181,7 @@ export default function LoginPage({
               return (
                 <Button
                   key={provider.id}
-                  className="w-[350px]"
+                  className="w-full"
                   size="lg"
                   onClick={() => handleSubmit(provider.id)}
                 >
@@ -207,22 +199,19 @@ export default function LoginPage({
             })}
           {emailProvider && (
             <>
-              <div className=" flex w-[350px]  items-center justify-between gap-2">
-                <p className=" z-10 ml-[175px] -translate-x-1/2 bg-background px-4 text-sm">
-                  or
-                </p>
-                <div className="absolute h-[1px] w-[350px]  bg-gradient-to-l from-zinc-300 via-zinc-800 to-zinc-300"></div>
-              </div>
+              {providers?.some((provider) => provider.type !== "email") && (
+                <div className="relative flex items-center justify-center">
+                  <p className="z-10 bg-background px-4 text-sm">or</p>
+                  <div className="absolute h-px w-full bg-gradient-to-l from-zinc-300 via-zinc-800 to-zinc-300" />
+                </div>
+              )}
               {emailStatus === "success" ? (
                 <>
-                  <p className=" w-[350px] text-center text-sm">
-                    We have sent an email with the OTP. Please check your inbox
+                  <p className="text-center text-sm">
+                    Enter the sign-in code we sent to your email.
                   </p>
                   <Form {...otpForm}>
-                    <form
-                      onSubmit={otpForm.handleSubmit(onOTPSubmit)}
-                      className=""
-                    >
+                    <form onSubmit={otpForm.handleSubmit(onOTPSubmit)}>
                       <FormField
                         control={otpForm.control}
                         name="otp"
@@ -230,33 +219,24 @@ export default function LoginPage({
                           <FormItem>
                             <FormControl>
                               <InputOTP
-                                className="w-[350px]"
-                                maxLength={5}
+                                aria-label="Sign-in code"
+                                containerClassName="w-full"
+                                maxLength={SIGN_IN_CODE_LENGTH}
                                 pattern={REGEXP_ONLY_DIGITS_AND_CHARS}
                                 inputMode="text"
                                 {...field}
                               >
-                                <InputOTPGroup>
-                                  <InputOTPSlot
-                                    className="w-[70px]"
-                                    index={0}
-                                  />
-                                  <InputOTPSlot
-                                    className="w-[70px]"
-                                    index={1}
-                                  />
-                                  <InputOTPSlot
-                                    className="w-[70px]"
-                                    index={2}
-                                  />
-                                  <InputOTPSlot
-                                    className="w-[70px]"
-                                    index={3}
-                                  />
-                                  <InputOTPSlot
-                                    className="w-[70px]"
-                                    index={4}
-                                  />
+                                <InputOTPGroup className="w-full">
+                                  {Array.from(
+                                    { length: SIGN_IN_CODE_LENGTH },
+                                    (_, index) => (
+                                      <InputOTPSlot
+                                        key={index}
+                                        className="flex-1 font-mono text-base"
+                                        index={index}
+                                      />
+                                    ),
+                                  )}
                                 </InputOTPGroup>
                               </InputOTP>
                             </FormControl>
@@ -266,7 +246,7 @@ export default function LoginPage({
                         )}
                       />
 
-                      <Button size="lg" className=" mt-9 w-[350px]">
+                      <Button size="lg" className="mt-9 w-full">
                         Submit
                       </Button>
                     </form>
@@ -287,7 +267,7 @@ export default function LoginPage({
                             <FormControl>
                               <Input
                                 placeholder="Enter your email"
-                                className=" w-[350px]"
+                                className="w-full"
                                 type="email"
                                 {...field}
                                 value={field.value ?? ""}
@@ -299,7 +279,7 @@ export default function LoginPage({
                         )}
                       />
                       <Button
-                        className=" w-[350px] "
+                        className="w-full"
                         size="lg"
                         disabled={emailStatus === "sending"}
                       >
