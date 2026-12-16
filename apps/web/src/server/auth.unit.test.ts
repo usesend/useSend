@@ -644,12 +644,21 @@ describe("authOptions", () => {
       throw new Error("Expected the auth adapter to support user creation");
     }
 
-    it("keeps cloud user creation unchanged", async () => {
+    it("creates invited cloud users without waitlisting them", async () => {
+      mocks.inviteFindFirst.mockResolvedValue({ id: "invite_1" });
       mocks.baseCreateUser.mockResolvedValue({ ...newUser, id: 1 });
 
       await createUser(newUser);
 
-      expect(mocks.baseCreateUser).toHaveBeenCalledWith(newUser);
+      expect(mocks.inviteFindFirst).toHaveBeenCalledWith({
+        where: { email: newUser.email },
+        select: { id: true },
+      });
+      expect(mocks.baseCreateUser).toHaveBeenCalledWith({
+        ...newUser,
+        isBetaUser: true,
+        isWaitlisted: false,
+      });
       expect(mocks.transaction).not.toHaveBeenCalled();
     });
 

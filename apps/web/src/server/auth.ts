@@ -329,7 +329,20 @@ export const authOptions: NextAuthOptions = {
             throw new Error("Prisma adapter does not support user creation");
           }
 
-          return prismaAdapter.createUser(user);
+          // NextAuth v4 also fires events.createUser and reports isNewUser
+          // when linking by email. Only this adapter call inserts a new user.
+          const invite = user.email
+            ? await db.teamInvite.findFirst({
+                where: { email: user.email },
+                select: { id: true },
+              })
+            : null;
+          const newUser = {
+            ...user,
+            isBetaUser: true,
+            isWaitlisted: env.NODE_ENV !== "development" && !invite,
+          };
+          return prismaAdapter.createUser(newUser);
         }
 
         return db.$transaction(async (tx) => {
@@ -396,31 +409,11 @@ export const authOptions: NextAuthOptions = {
       }
     },
     createUser: async ({ user }) => {
-      let invitesAvailable = false;
-
-      if (user.email) {
-        const invites = await db.teamInvite.findMany({
-          where: { email: user.email },
-        });
-
-        invitesAvailable = invites.length > 0;
-      }
-
-      if (
-        !env.NEXT_PUBLIC_IS_CLOUD ||
-        env.NODE_ENV === "development" ||
-        invitesAvailable
-      ) {
-        await db.user.update({
-          where: { id: user.id },
-          data: { isBetaUser: true },
-        });
-      } else {
-        await db.user.update({
-          where: { id: user.id },
-          data: { isBetaUser: true, isWaitlisted: true },
-        });
-      }
+      if (env.NEXT_PUBLIC_IS_CLOUD) return;
+      await db.user.update({
+        where: { id: user.id },
+        data: { isBetaUser: true },
+      });
     },
   },
   providers: getProviders(),
