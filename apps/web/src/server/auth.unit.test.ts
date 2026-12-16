@@ -1,11 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdapterUser } from "next-auth/adapters";
 
 const mocks = vi.hoisted(() => {
   const env = {
+    ADMIN_EMAIL: undefined as string | undefined,
     FROM_EMAIL: "login@example.com",
     GITHUB_ID: "github-client-id",
     GITHUB_SECRET: "github-client-secret",
+    GOOGLE_CLIENT_ID: "google-client-id",
+    GOOGLE_CLIENT_SECRET: "google-client-secret",
     NEXT_PUBLIC_IS_CLOUD: true,
     NEXTAUTH_URL: "https://app.example.com/",
   };
@@ -37,6 +40,10 @@ const mocks = vi.hoisted(() => {
     increment: vi.fn(),
     deleteCodes: vi.fn(),
     randomInt: vi.fn(),
+    warn: vi.fn(),
+    updateMany: vi.fn(),
+    deleteSessions: vi.fn(),
+    getCookie: vi.fn(),
     baseCreateUser,
     accountFindUnique,
     userFindUnique,
@@ -51,6 +58,9 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock("node:crypto", () => ({ randomInt: mocks.randomInt }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: mocks.getCookie }),
+}));
 
 vi.mock("next-auth", () => ({
   getServerSession: vi.fn(),
@@ -61,7 +71,7 @@ vi.mock("@auth/prisma-adapter", () => ({
 }));
 
 vi.mock("next-auth/providers/github", () => ({
-  default: vi.fn((options) => ({ id: "github", options })),
+  default: vi.fn((options) => ({ id: "github", type: "oauth", options })),
 }));
 
 vi.mock("next-auth/providers/google", () => ({
@@ -75,12 +85,14 @@ vi.mock("next-auth/providers/email", () => ({
 vi.mock("~/server/db", () => ({
   db: {
     verificationToken: { deleteMany: mocks.deleteCodes },
+    session: { deleteMany: mocks.deleteSessions },
     account: {
       findUnique: mocks.accountFindUnique,
     },
     user: {
       findUnique: mocks.userFindUnique,
       findFirst: mocks.userFindFirst,
+      updateMany: mocks.updateMany,
     },
     teamInvite: {
       findFirst: mocks.inviteFindFirst,
@@ -95,7 +107,7 @@ vi.mock("~/server/redis", () => ({
 }));
 
 vi.mock("~/server/logger/log", () => ({
-  logger: { error: vi.fn() },
+  logger: { error: vi.fn(), warn: mocks.warn },
 }));
 
 vi.mock("~/server/mailer", () => ({
@@ -107,6 +119,7 @@ vi.mock("~/env", () => ({ env: mocks.env }));
 import {
   authOptions,
   canRegisterSelfHostedUser,
+  getProviders,
   SelfHostedRegistrationError,
 } from "~/server/auth";
 
@@ -129,6 +142,8 @@ const newUserWithoutEmail = {
 describe("authOptions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.getCookie.mockReset();
+    mocks.env.ADMIN_EMAIL = undefined;
     mocks.env.NEXT_PUBLIC_IS_CLOUD = true;
     mocks.accountFindUnique.mockResolvedValue(null);
     mocks.userFindUnique.mockResolvedValue(null);
@@ -178,6 +193,42 @@ describe("authOptions", () => {
         counts.set(key, count);
         return count;
       });
+    });
+
+    it("returns the normal verification URL without issuing a configured admin code", async () => {
+      mocks.env.ADMIN_EMAIL = " New@Example.com ";
+      await expect(signIn(request)).resolves.toBe(
+        "https://app.example.com/api/auth/verify-request?provider=email&type=email",
+      );
+      expect(mocks.increment).not.toHaveBeenCalled();
+      expect(mocks.deleteCodes).not.toHaveBeenCalled();
+    });
+
+    it("rejects outstanding codes for the configured admin", async () => {
+      mocks.env.ADMIN_EMAIL = newUser.email;
+      await expect(signIn({ ...request, email: undefined })).resolves.toBe(
+        false,
+      );
+    });
+
+    it("still issues and accepts codes for other users", async () => {
+      mocks.env.ADMIN_EMAIL = "admin@example.com";
+      await expect(signIn(request)).resolves.toBe(true);
+      expect(mocks.deleteCodes).toHaveBeenCalledOnce();
+      await expect(signIn({ ...request, email: undefined })).resolves.toBe(
+        true,
+      );
+    });
+
+    it("keeps email sign-in available to the self-hosted configured admin", async () => {
+      mocks.env.NEXT_PUBLIC_IS_CLOUD = false;
+      mocks.env.ADMIN_EMAIL = newUser.email;
+      mocks.userFindUnique.mockResolvedValue({ id: 1 });
+      await expect(signIn(request)).resolves.toBe(true);
+      expect(mocks.deleteCodes).toHaveBeenCalledOnce();
+      await expect(signIn({ ...request, email: undefined })).resolves.toBe(
+        true,
+      );
     });
 
     it("allows the first invited request after five self-hosted rejections", async () => {
@@ -249,6 +300,228 @@ describe("authOptions", () => {
     }
   });
 
+  describe("OAuth sign-in", () => {
+    const signIn = authOptions.callbacks!.signIn!;
+    const user = { ...newUser, id: 1 };
+    const google = {
+      type: "oauth" as const,
+      provider: "google",
+      providerAccountId: "google-user-id",
+    };
+    const github = {
+      type: "oauth" as const,
+      provider: "github",
+      providerAccountId: "github-user-id",
+      access_token: "test-token",
+    };
+    const fetchEmails = vi.fn();
+
+    async function githubProfile() {
+      const provider = authOptions.providers.find((p) => p.id === "github");
+      const userinfo = provider?.type === "oauth" && provider.options?.userinfo;
+      if (!userinfo || typeof userinfo === "string" || !userinfo.request) {
+        throw new Error("Missing GitHub profile callback");
+      }
+      return userinfo.request({
+        client: {
+          userinfo: async () => ({ id: 123, email: "public@example.com" }),
+        },
+        tokens: { access_token: github.access_token },
+      } as unknown as Parameters<typeof userinfo.request>[0]);
+    }
+
+    beforeEach(() => {
+      vi.stubGlobal("fetch", fetchEmails);
+      mocks.env.ADMIN_EMAIL = user.email;
+      mocks.userFindUnique.mockResolvedValue({ id: user.id });
+    });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("allows the admin to link a verified Google address", async () => {
+      const profile = { email: "New@Example.com", email_verified: true };
+      await expect(signIn({ user, account: google, profile })).resolves.toBe(
+        true,
+      );
+    });
+
+    it.each([
+      { email: user.email, email_verified: false },
+      { email: user.email, email_verified: "true" },
+      { email: user.email },
+      { email: "other@example.com", email_verified: true },
+    ])(
+      "declines Google linking without a verified match: %j",
+      async (profile) => {
+        await expect(signIn({ user, account: google, profile })).resolves.toBe(
+          false,
+        );
+      },
+    );
+
+    it("prefers the verified primary GitHub address over the public and first addresses", async () => {
+      fetchEmails.mockResolvedValueOnce(
+        Response.json([
+          { email: "other@example.com", verified: true, primary: false },
+          { email: "New@Example.com", verified: true, primary: true },
+        ]),
+      );
+      const profile = await githubProfile();
+      expect(profile.email).toBe("New@Example.com");
+      await expect(signIn({ user, account: github, profile })).resolves.toBe(
+        true,
+      );
+      expect(fetchEmails).toHaveBeenCalledWith(
+        "https://api.github.com/user/emails?per_page=100",
+        expect.objectContaining({
+          headers: { Authorization: "Bearer test-token" },
+        }),
+      );
+    });
+
+    it("uses the first verified GitHub address instead of an unverified primary", async () => {
+      fetchEmails.mockResolvedValueOnce(
+        Response.json([
+          { email: user.email, verified: false, primary: true },
+          { email: "other@example.com", verified: true },
+          { email: "last@example.com", verified: true },
+        ]),
+      );
+      const profile = await githubProfile();
+      expect(profile.email).toBe("other@example.com");
+      await expect(signIn({ user, account: github, profile })).resolves.toBe(
+        false,
+      );
+      await expect(
+        signIn({
+          user: { ...user, email: profile.email },
+          account: github,
+          profile,
+        }),
+      ).resolves.toBe(true);
+    });
+
+    it("declines GitHub linking without a verified address", async () => {
+      fetchEmails.mockResolvedValueOnce(
+        Response.json([{ email: user.email, verified: false, primary: true }]),
+      );
+      const profile = await githubProfile();
+      expect(profile.email).toBeUndefined();
+      await expect(signIn({ user, account: github, profile })).resolves.toBe(
+        false,
+      );
+    });
+
+    it("declines GitHub linking when verification is unavailable", async () => {
+      fetchEmails.mockRejectedValueOnce(new Error("unavailable"));
+      const profile = await githubProfile();
+      await expect(signIn({ user, account: github, profile })).resolves.toBe(
+        false,
+      );
+    });
+
+    it.each([google, github])(
+      "allows a previously linked $provider account without a current email",
+      async (account) => {
+        mocks.accountFindUnique.mockResolvedValue({ userId: user.id });
+        await expect(
+          signIn({ user: { ...user, email: null }, account }),
+        ).resolves.toBe(true);
+        expect(mocks.accountFindUnique).toHaveBeenCalledWith({
+          where: {
+            provider_providerAccountId: {
+              provider: account.provider,
+              providerAccountId: account.providerAccountId,
+            },
+          },
+          select: { userId: true },
+        });
+        expect(fetchEmails).not.toHaveBeenCalled();
+        expect(mocks.updateMany).not.toHaveBeenCalled();
+        expect(mocks.userFindFirst).not.toHaveBeenCalled();
+      },
+    );
+
+    it("records matching provider proof on the next login for a legacy OAuth user", async () => {
+      mocks.accountFindUnique.mockResolvedValue({ userId: user.id });
+      const profile = { email: user.email, email_verified: true };
+      await expect(signIn({ user, account: google, profile })).resolves.toBe(
+        true,
+      );
+      expect(mocks.updateMany).toHaveBeenCalledWith({
+        where: { id: user.id, email: user.email, emailVerified: null },
+        data: { emailVerified: expect.any(Date) },
+      });
+    });
+
+    it("revokes previous sessions and records verification only when the linked email matches", async () => {
+      const link = authOptions.events!.linkAccount!;
+      await link({
+        user,
+        account: github,
+        profile: { ...user, email: "other@example.com" },
+      });
+      expect(mocks.warn).toHaveBeenCalledWith(
+        { userId: user.id, provider: "github" },
+        "OAuth account linked",
+      );
+      expect(mocks.updateMany).not.toHaveBeenCalled();
+      expect(mocks.deleteSessions).toHaveBeenCalledWith({
+        where: { userId: user.id },
+      });
+      mocks.getCookie.mockReturnValueOnce({ value: "current" });
+      await link({ user, account: google, profile: user });
+      expect(mocks.deleteSessions).toHaveBeenLastCalledWith({
+        where: { userId: user.id, sessionToken: { not: "current" } },
+      });
+      expect(mocks.updateMany).toHaveBeenCalledWith({
+        where: { id: user.id, email: user.email, emailVerified: null },
+        data: { emailVerified: expect.any(Date) },
+      });
+    });
+
+    it("keeps GitHub's default profile fetch on self-hosted", () => {
+      mocks.env.NEXT_PUBLIC_IS_CLOUD = false;
+      const provider = getProviders().find((p) => p.id === "github");
+      expect(provider?.type).toBe("oauth");
+      expect(provider?.options).not.toHaveProperty("userinfo");
+    });
+
+    it.each([google, github])(
+      "keeps self-hosted $provider linking and sessions unchanged",
+      async (account) => {
+        mocks.env.NEXT_PUBLIC_IS_CLOUD = false;
+        const profile = { email: user.email, email_verified: false };
+        await expect(signIn({ user, account, profile })).resolves.toBe(true);
+        await authOptions.events!.linkAccount!({
+          user,
+          account,
+          profile: user,
+        });
+        expect(mocks.deleteSessions).not.toHaveBeenCalled();
+        expect(mocks.updateMany).not.toHaveBeenCalled();
+        expect(mocks.warn).not.toHaveBeenCalled();
+      },
+    );
+
+    it("allows an existing self-hosted OAuth account without an email or invite", async () => {
+      mocks.env.NEXT_PUBLIC_IS_CLOUD = false;
+      mocks.accountFindUnique.mockResolvedValue({ userId: user.id });
+      await expect(canRegisterSelfHostedUser(null, github)).resolves.toBe(true);
+      expect(mocks.userFindFirst).not.toHaveBeenCalled();
+    });
+
+    it("still checks self-hosted invites for new verified identities", async () => {
+      mocks.env.NEXT_PUBLIC_IS_CLOUD = false;
+      mocks.userFindUnique.mockResolvedValue(null);
+      mocks.userFindFirst.mockResolvedValue({ id: 2 });
+      const profile = { email: user.email, email_verified: true };
+      await expect(signIn({ user, account: google, profile })).resolves.toBe(
+        false,
+      );
+    });
+  });
+
   describe("self-hosted registration policy", () => {
     beforeEach(() => {
       mocks.env.NEXT_PUBLIC_IS_CLOUD = false;
@@ -271,29 +544,6 @@ describe("authOptions", () => {
 
       expect(mocks.userFindFirst).not.toHaveBeenCalled();
       expect(mocks.inviteFindFirst).not.toHaveBeenCalled();
-    });
-
-    it("allows an existing OAuth account to sign in without an email", async () => {
-      mocks.accountFindUnique.mockResolvedValue({ id: "account_1" });
-
-      await expect(
-        canRegisterSelfHostedUser(null, {
-          provider: "github",
-          providerAccountId: "github-user-id",
-          type: "oauth",
-        }),
-      ).resolves.toBe(true);
-
-      expect(mocks.accountFindUnique).toHaveBeenCalledWith({
-        where: {
-          provider_providerAccountId: {
-            provider: "github",
-            providerAccountId: "github-user-id",
-          },
-        },
-        select: { id: true },
-      });
-      expect(mocks.userFindFirst).not.toHaveBeenCalled();
     });
 
     it("allows a new user with a matching invite", async () => {
@@ -334,14 +584,36 @@ describe("authOptions", () => {
   describe("session admin flag", () => {
     const sessionCallback = authOptions.callbacks!.session!;
 
-    async function getIsAdmin(user: { id: number; email: string }) {
+    async function getIsAdmin(user: {
+      id: number;
+      email: string;
+      emailVerified?: Date | null;
+    }) {
       const session: any = await sessionCallback({
         session: { user: {}, expires: "" },
-        user: { ...newUser, ...user },
+        user: { ...newUser, emailVerified: new Date(), ...user },
       } as any);
 
       return session.user.isAdmin;
     }
+
+    it("requires verification for cloud admins only", async () => {
+      const owner = { id: 1, email: "owner@example.com" };
+      mocks.env.ADMIN_EMAIL = owner.email;
+      await expect(getIsAdmin({ ...owner, emailVerified: null })).resolves.toBe(
+        false,
+      );
+      await expect(getIsAdmin(owner)).resolves.toBe(true);
+      mocks.env.NEXT_PUBLIC_IS_CLOUD = false;
+      await expect(getIsAdmin({ ...owner, emailVerified: null })).resolves.toBe(
+        true,
+      );
+      mocks.env.ADMIN_EMAIL = undefined;
+      mocks.userFindFirst.mockResolvedValue({ id: 1 });
+      await expect(getIsAdmin({ ...owner, emailVerified: null })).resolves.toBe(
+        true,
+      );
+    });
 
     it("marks the first self-hosted user as admin", async () => {
       mocks.env.NEXT_PUBLIC_IS_CLOUD = false;

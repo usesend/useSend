@@ -44,12 +44,13 @@ const testRouter = createTRPCRouter({
 
 const createCaller = createCallerFactory(testRouter);
 
-function getContext(user: { id: number; email: string }) {
+function getContext(user: { id: number; email: string; emailVerified?: boolean }) {
   return {
     db: mockDb,
     headers: new Headers(),
     session: {
       user: {
+        emailVerified: true,
         ...user,
         isWaitlisted: false,
         isAdmin: false,
@@ -83,6 +84,13 @@ describe("adminProcedure", () => {
       createCaller(getContext(owner)).adminPing(),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect(mockDb.user.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unverified ADMIN_EMAIL user", async () => {
+    mockEnv.ADMIN_EMAIL = owner.email;
+    await expect(
+      createCaller(getContext({ ...owner, emailVerified: false })).adminPing(),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
   it("allows the ADMIN_EMAIL user on cloud", async () => {

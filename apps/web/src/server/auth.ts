@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { PrismaAdapter } from "@auth/prisma-adapter";
+import { cookies } from "next/headers";
 import {
   getServerSession,
   type Account,
@@ -7,7 +8,7 @@ import {
   type NextAuthOptions,
 } from "next-auth";
 import { type Adapter, type AdapterUser } from "next-auth/adapters";
-import GitHubProvider from "next-auth/providers/github";
+import GitHubProvider, { type GithubEmail } from "next-auth/providers/github";
 import EmailProvider from "next-auth/providers/email";
 import GoogleProvider from "next-auth/providers/google";
 import { Provider } from "next-auth/providers/index";
@@ -18,9 +19,11 @@ import { db } from "~/server/db";
 import {
   EMAIL_SIGNIN_WINDOW_SECONDS,
   isEmailSignInRequestLimited,
+  normalizeSignInEmail,
   prepareNewEmailSignInCode,
 } from "~/server/email-signin-attempts";
 import { isPlatformAdmin } from "~/server/platform-admin";
+import { logger } from "~/server/logger/log";
 
 const GITHUB_OAUTH_ISSUER = "https://github.com/login/oauth";
 
@@ -42,28 +45,30 @@ export class SelfHostedRegistrationError extends Error {
   }
 }
 
+type SignInAccount = Pick<Account, "provider" | "providerAccountId" | "type">;
+
+function findLinkedAccount(account: SignInAccount) {
+  return db.account.findUnique({
+    where: {
+      provider_providerAccountId: {
+        provider: account.provider,
+        providerAccountId: account.providerAccountId,
+      },
+    },
+    select: { userId: true },
+  });
+}
+
 export async function canRegisterSelfHostedUser(
   email?: string | null,
-  account?: Pick<Account, "provider" | "providerAccountId" | "type"> | null,
+  account?: SignInAccount | null,
 ) {
   if (env.NEXT_PUBLIC_IS_CLOUD) {
     return true;
   }
 
-  if (account?.type === "oauth") {
-    const existingAccount = await db.account.findUnique({
-      where: {
-        provider_providerAccountId: {
-          provider: account.provider,
-          providerAccountId: account.providerAccountId,
-        },
-      },
-      select: { id: true },
-    });
-
-    if (existingAccount) {
-      return true;
-    }
+  if (account?.type === "oauth" && (await findLinkedAccount(account))) {
+    return true;
   }
 
   if (email) {
@@ -98,6 +103,47 @@ export async function canRegisterSelfHostedUser(
   return Boolean(invite);
 }
 
+async function verifiedGitHubEmail(accessToken: string) {
+  try {
+    const response = await fetch(
+      "https://api.github.com/user/emails?per_page=100",
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    if (!response.ok) return;
+    const emails: GithubEmail[] = await response.json();
+    const verified = emails.filter(
+      (entry) => entry?.verified === true && typeof entry.email === "string",
+    );
+    return (verified.find((entry) => entry.primary === true) ?? verified[0])
+      ?.email;
+  } catch {
+    // An unavailable email list must not prevent sign-in by an already linked ID.
+    return undefined;
+  }
+}
+
+// NextAuth v4 initializes emailVerified to null for OAuth users. Only mark
+// the address proved by this provider, even for a link made while signed in.
+async function recordVerifiedEmail(userId: number, email: string) {
+  await db.user.updateMany({
+    where: { id: userId, email: email.toLowerCase(), emailVerified: null },
+    data: { emailVerified: new Date() },
+  });
+}
+
+// Returning NextAuth's normal success URL stops issuance before token creation
+// and preserves both redirect and json=true responses.
+function emailVerificationRequestUrl() {
+  const url = env.NEXTAUTH_URL;
+  const base = new URL(url.startsWith("http") ? url : `https://${url}`);
+  const path = base.pathname.replace(/\/$/, "") || "/api/auth";
+  return `${base.origin}${path}/verify-request?provider=email&type=email`;
+}
+
 /**
  * Module augmentation for `next-auth` types. Allows us to add custom properties to the `session`
  * object and keep type safety.
@@ -109,6 +155,7 @@ declare module "next-auth" {
   interface Session extends DefaultSession {
     user: {
       id: number;
+      emailVerified?: boolean;
       isBetaUser: boolean;
       isAdmin: boolean;
       isWaitlisted: boolean;
@@ -130,7 +177,7 @@ declare module "next-auth" {
  * Auth providers
  */
 
-function getProviders() {
+export function getProviders() {
   const providers: Provider[] = [];
 
   if (env.GITHUB_ID && env.GITHUB_SECRET) {
@@ -141,6 +188,21 @@ function getProviders() {
         // GitHub now includes `iss` on OAuth callbacks, so NextAuth needs the expected issuer.
         issuer: GITHUB_OAUTH_ISSUER,
         allowDangerousEmailAccountLinking: true,
+        ...(env.NEXT_PUBLIC_IS_CLOUD && {
+          userinfo: {
+            url: "https://api.github.com/user",
+            // Override v4's profile fetch before it can pick a public or
+            // primary email without checking verification. Both the provider
+            // mapper and signIn receive this same selected address.
+            async request({ client, tokens }) {
+              if (!tokens.access_token)
+                throw new Error("Missing GitHub access token");
+              const profile = await client.userinfo(tokens.access_token);
+              const email = await verifiedGitHubEmail(tokens.access_token);
+              return { ...profile, email, email_verified: Boolean(email) };
+            },
+          },
+        }),
         authorization: {
           params: {
             scope: "read:user user:email",
@@ -189,18 +251,50 @@ function getProviders() {
  */
 export const authOptions: NextAuthOptions = {
   callbacks: {
-    signIn: async ({ user, account, email }) => {
+    signIn: async ({ user, account, email, profile }) => {
+      if (
+        env.NEXT_PUBLIC_IS_CLOUD &&
+        account?.type === "email" &&
+        env.ADMIN_EMAIL &&
+        normalizeSignInEmail(account.providerAccountId) ===
+          normalizeSignInEmail(env.ADMIN_EMAIL)
+      ) {
+        return email?.verificationRequest
+          ? emailVerificationRequestUrl()
+          : false;
+      }
+
+      if (env.NEXT_PUBLIC_IS_CLOUD && account?.type === "oauth") {
+        const linked = await findLinkedAccount(account);
+        const verifiedEmail =
+          profile &&
+          "email_verified" in profile &&
+          profile.email_verified === true
+            ? profile.email?.toLowerCase()
+            : undefined;
+        if (linked) {
+          if (
+            verifiedEmail &&
+            !("emailVerified" in user && user.emailVerified)
+          ) {
+            await recordVerifiedEmail(linked.userId, verifiedEmail);
+          }
+          return true;
+        }
+
+        // NextAuth decides between linking and registration after signIn.
+        // Require proof for either path rather than racing its email lookup.
+        if (!verifiedEmail || verifiedEmail !== user.email?.toLowerCase()) {
+          return false;
+        }
+      }
+
       if (!(await canRegisterSelfHostedUser(user.email, account))) return false;
 
       if (email?.verificationRequest && account?.type === "email") {
         const identifier = account.providerAccountId;
         if (await isEmailSignInRequestLimited(identifier)) {
-          // Returning NextAuth's normal success URL stops issuance before
-          // token creation and preserves both redirect and json=true responses.
-          const url = env.NEXTAUTH_URL;
-          const base = new URL(url.startsWith("http") ? url : `https://${url}`);
-          const path = base.pathname.replace(/\/$/, "") || "/api/auth";
-          return `${base.origin}${path}/verify-request?provider=email&type=email`;
+          return emailVerificationRequestUrl();
         }
         await prepareNewEmailSignInCode(identifier);
       }
@@ -211,10 +305,14 @@ export const authOptions: NextAuthOptions = {
       user: {
         ...session.user,
         id: user.id,
+        ...(env.NEXT_PUBLIC_IS_CLOUD && {
+          emailVerified: Boolean(user.emailVerified),
+        }),
         isBetaUser: user.isBetaUser,
         isAdmin: await isPlatformAdmin({
           id: Number(user.id),
           email: user.email,
+          emailVerified: Boolean(user.emailVerified),
         }),
         isWaitlisted: user.isWaitlisted,
       },
@@ -275,6 +373,28 @@ export const authOptions: NextAuthOptions = {
     signIn: "/login",
   },
   events: {
+    linkAccount: async ({ user, account, profile }) => {
+      if (!env.NEXT_PUBLIC_IS_CLOUD || account.type !== "oauth") return;
+      logger.warn(
+        { userId: user.id, provider: account.provider },
+        "OAuth account linked",
+      );
+      // v4 fires linkAccount before creating a new session. For a link
+      // initiated while signed in, it reuses the current database session.
+      const jar = await cookies();
+      const currentSession =
+        jar.get("__Secure-next-auth.session-token")?.value ??
+        jar.get("next-auth.session-token")?.value;
+      await db.session.deleteMany({
+        where: {
+          userId: Number(user.id),
+          ...(currentSession && { sessionToken: { not: currentSession } }),
+        },
+      });
+      if (profile.email && profile.email === user.email) {
+        await recordVerifiedEmail(Number(user.id), profile.email);
+      }
+    },
     createUser: async ({ user }) => {
       let invitesAvailable = false;
 

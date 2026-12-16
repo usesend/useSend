@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockDb } = vi.hoisted(() => ({
+const { mockDb, mockEnv } = vi.hoisted(() => ({
+  mockEnv: { NEXT_PUBLIC_IS_CLOUD: true },
   mockDb: {
     apiKey: {
+      create: vi.fn(),
       findUnique: vi.fn(),
     },
+    teamAction: { create: vi.fn() },
+    $transaction: vi.fn(),
     team: {
       findUnique: vi.fn(),
     },
@@ -14,9 +18,45 @@ const { mockDb } = vi.hoisted(() => ({
 vi.mock("~/server/db", () => ({
   db: mockDb,
 }));
+vi.mock("~/env", () => ({ env: mockEnv }));
 
 import { createSecureHash } from "~/server/crypto";
-import { getTeamAndApiKey } from "~/server/service/api-service";
+import { addApiKey, getTeamAndApiKey } from "~/server/service/api-service";
+
+it("records the cloud API key id and creator without copying key material into the audit record", async () => {
+  mockEnv.NEXT_PUBLIC_IS_CLOUD = true;
+  mockDb.$transaction.mockImplementationOnce((run) => run(mockDb));
+  mockDb.apiKey.create.mockResolvedValueOnce({ id: 42 });
+  await addApiKey({
+    name: "test key",
+    teamId: 3,
+    actorUserId: 7,
+    permission: "SENDING",
+  });
+  expect(mockDb.teamAction.create).toHaveBeenCalledWith({
+    data: {
+      teamId: 3,
+      action: "ALERT",
+      actor: "user:7",
+      reason: "Created API key #42",
+      details: { scope: "apiKey", apiKeyId: 42, permission: "SENDING" },
+    },
+  });
+});
+
+it("creates self-hosted API keys without an audit record", async () => {
+  mockEnv.NEXT_PUBLIC_IS_CLOUD = false;
+  vi.clearAllMocks();
+  await addApiKey({
+    name: "test key",
+    teamId: 3,
+    actorUserId: 7,
+    permission: "SENDING",
+  });
+  expect(mockDb.apiKey.create).toHaveBeenCalledOnce();
+  expect(mockDb.$transaction).not.toHaveBeenCalled();
+  expect(mockDb.teamAction.create).not.toHaveBeenCalled();
+});
 
 describe("getTeamAndApiKey", () => {
   beforeEach(() => {
