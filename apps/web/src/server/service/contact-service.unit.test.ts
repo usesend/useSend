@@ -1,4 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  addOrUpdateContact,
+  resendDoubleOptInConfirmationInContactBook,
+  updateContactInContactBook,
+  updateContactSubscription,
+} from "~/server/service/contact-service";
 
 const {
   mockDb,
@@ -50,13 +56,6 @@ vi.mock("~/server/service/contact-queue-service", () => ({
 vi.mock("~/server/logger/log", () => ({
   logger: mockLogger,
 }));
-
-import {
-  addOrUpdateContact,
-  resendDoubleOptInConfirmationInContactBook,
-  updateContactInContactBook,
-  updateContactSubscription,
-} from "~/server/service/contact-service";
 
 const createdAt = new Date("2026-02-08T00:00:00.000Z");
 
@@ -510,6 +509,37 @@ describe("contact-service addOrUpdateContact", () => {
     expect(mockSendDoubleOptInConfirmationEmail).not.toHaveBeenCalled();
   });
 
+  it.each(["old@example.com", "new@example.com"])(
+    "only clears confirmation when the address changes to %s",
+    async (email) => {
+      const contact = {
+        id: "contact_9",
+        email: "old@example.com",
+        contactBookId: "book_1",
+        doubleOptInConfirmedAt: createdAt,
+        createdAt,
+        updatedAt: createdAt,
+      };
+      mockDb.contact.findFirst.mockResolvedValue(contact);
+      mockDb.contactBook.findUnique.mockResolvedValue({ variables: [] });
+      mockDb.contact.update.mockImplementation(({ data }) => ({
+        ...contact,
+        ...data,
+      }));
+
+      const updated = await updateContactInContactBook(
+        "contact_9",
+        "book_1",
+        { email },
+        7,
+      );
+
+      expect(updated?.doubleOptInConfirmedAt).toBe(
+        email === contact.email ? createdAt : null,
+      );
+    },
+  );
+
   it("merges contact properties on update and canonicalizes registry variables", async () => {
     mockDb.contact.findFirst.mockResolvedValue({
       id: "contact_9",
@@ -555,6 +585,7 @@ describe("contact-service addOrUpdateContact", () => {
     expect(mockDb.contact.update).toHaveBeenCalledWith({
       where: {
         id: "contact_9",
+        email: "grace@example.com",
       },
       data: {
         properties: {

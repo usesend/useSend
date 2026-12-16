@@ -770,6 +770,12 @@ export interface paths {
                             contactBookId: string;
                             createdAt: string;
                             updatedAt: string;
+                            /**
+                             * Format: date-time
+                             * @description When this email address was confirmed via double opt-in. Null if no timestamp was recorded, including confirmations before tracking began.
+                             * @example 2026-02-08T10:15:00.000Z
+                             */
+                            doubleOptInConfirmedAt?: string | null;
                         }[];
                     };
                 };
@@ -856,6 +862,12 @@ export interface paths {
                             contactBookId: string;
                             createdAt: string;
                             updatedAt: string;
+                            /**
+                             * Format: date-time
+                             * @description When this email address was confirmed via double opt-in. Null if no timestamp was recorded, including confirmations before tracking began.
+                             * @example 2026-02-08T10:15:00.000Z
+                             */
+                            doubleOptInConfirmedAt?: string | null;
                         };
                     };
                 };
