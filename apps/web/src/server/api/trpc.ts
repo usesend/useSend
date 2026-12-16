@@ -14,6 +14,7 @@ import { z, ZodError } from "zod";
 import { getServerAuthSession } from "~/server/auth";
 import { db } from "~/server/db";
 import { isPlatformAdmin } from "~/server/platform-admin";
+import { userMembershipQuery } from "~/server/team-membership";
 import { getChildLogger, logger, withLogger } from "../logger/log";
 import { randomUUID } from "crypto";
 
@@ -125,10 +126,9 @@ export const protectedProcedure = authedProcedure.use(({ ctx, next }) => {
 });
 
 export const teamProcedure = protectedProcedure.use(async ({ ctx, next }) => {
-  const teamUser = await db.teamUser.findFirst({
-    where: { userId: ctx.session.user.id },
-    include: { team: true },
-  });
+  const teamUser = await db.teamUser.findFirst(
+    userMembershipQuery(ctx.session.user.id)
+  );
 
   if (!teamUser) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Team not found" });

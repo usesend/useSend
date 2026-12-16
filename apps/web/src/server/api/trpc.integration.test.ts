@@ -4,13 +4,19 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("~/server/auth", () => ({
   getServerAuthSession: vi.fn(),
 }));
+vi.mock("~/server/mailer", () => ({
+  sendMail: vi.fn(),
+  sendTeamInviteEmail: vi.fn(),
+}));
 
 import {
   createCallerFactory,
   createTRPCRouter,
   protectedProcedure,
+  teamAdminProcedure,
   teamProcedure,
 } from "~/server/api/trpc";
+import { TeamService } from "~/server/service/team-service";
 import { Role } from "@prisma/client";
 import {
   closeIntegrationConnections,
@@ -18,7 +24,12 @@ import {
   resetDatabase,
   resetRedis,
 } from "~/test/integration/helpers";
-import { createTeamWithUser, createUser } from "~/test/factories/core";
+import {
+  attachUserToTeam,
+  createTeam,
+  createTeamWithUser,
+  createUser,
+} from "~/test/factories/core";
 
 const describeIntegration = integrationEnabled ? describe : describe.skip;
 
@@ -30,6 +41,7 @@ const testRouter = createTRPCRouter({
     teamId: ctx.team.id,
     role: ctx.teamUser.role,
   })),
+  adminPing: teamAdminProcedure.query(({ ctx }) => ctx.team.id),
 });
 
 const createCaller = createCallerFactory(testRouter);
@@ -95,6 +107,28 @@ describeIntegration("tRPC integration", () => {
     await expect(caller.teamPing()).resolves.toEqual({
       teamId: team.id,
       role: "ADMIN",
+    });
+  });
+
+  it("uses the dashboard's first team for authorization across memberships", async () => {
+    const first = await createTeam();
+    const { user } = await createTeamWithUser(Role.ADMIN);
+    await attachUserToTeam(user.id, first.id, Role.MEMBER);
+
+    const [current] = await TeamService.getUserTeams(user.id);
+    expect(current).toMatchObject({
+      id: first.id,
+      teamUsers: [{ userId: user.id, role: Role.MEMBER }],
+    });
+    const caller = createCaller(
+      createContext({ ...user, email: user.email!, isAdmin: false }),
+    );
+    await expect(caller.teamPing()).resolves.toEqual({
+      teamId: first.id,
+      role: Role.MEMBER,
+    });
+    await expect(caller.adminPing()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
     });
   });
 
