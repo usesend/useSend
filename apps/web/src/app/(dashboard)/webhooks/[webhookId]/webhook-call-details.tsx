@@ -4,6 +4,7 @@ import { formatDate } from "date-fns";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@usesend/ui/src/button";
 import { api } from "~/trpc/react";
+import { useTeam } from "~/providers/team-context";
 import { toast } from "@usesend/ui/src/toaster";
 import { WebhookCallStatusBadge } from "../webhook-call-status-badge";
 import { WEBHOOK_EVENT_VERSION } from "@usesend/lib/src/webhook/webhook-events";
@@ -11,6 +12,7 @@ import { WEBHOOK_EVENT_VERSION } from "@usesend/lib/src/webhook/webhook-events";
 import { CodeDisplay } from "~/components/code-display";
 
 export function WebhookCallDetails({ callId }: { callId: string }) {
+  const { currentIsAdmin } = useTeam();
   const callQuery = api.webhook.getCall.useQuery({ id: callId });
   const retryMutation = api.webhook.retryCall.useMutation();
   const utils = api.useUtils();
@@ -74,7 +76,7 @@ export function WebhookCallDetails({ callId }: { callId: string }) {
     <div className="h-full flex flex-col overflow-hidden">
       <div className="flex flex-row items-center justify-between mb-4">
         <h2 className="text-base font-medium">Call Details</h2>
-        {call.status === "FAILED" && (
+        {currentIsAdmin && call.status === "FAILED" && (
           <Button
             size="sm"
             variant="outline"

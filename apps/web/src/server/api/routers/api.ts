@@ -2,8 +2,9 @@ import { z } from "zod";
 import { ApiPermission } from "@prisma/client";
 
 import {
-  apiKeyProcedure,
+  apiKeyAdminProcedure,
   createTRPCRouter,
+  teamAdminProcedure,
   teamProcedure,
 } from "~/server/api/trpc";
 import {
@@ -13,7 +14,7 @@ import {
 } from "~/server/service/api-service";
 
 export const apiRouter = createTRPCRouter({
-  createToken: teamProcedure
+  createToken: teamAdminProcedure
     .input(
       z.object({
         name: z.string(),
@@ -57,7 +58,7 @@ export const apiRouter = createTRPCRouter({
     return keys;
   }),
 
-  updateApiKey: apiKeyProcedure
+  updateApiKey: apiKeyAdminProcedure
     .input(
       z.object({
         name: z.string().min(1).optional(),
@@ -73,7 +74,7 @@ export const apiRouter = createTRPCRouter({
       });
     }),
 
-  deleteApiKey: apiKeyProcedure.mutation(async ({ input }) => {
+  deleteApiKey: apiKeyAdminProcedure.mutation(async ({ input }) => {
     return deleteApiKey(input.id);
   }),
 });

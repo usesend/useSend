@@ -62,5 +62,9 @@ export async function authenticateApiKey(token: string) {
       logger.error({ err }, "Failed to update lastUsed on API key")
     );
 
-  return { ...team, apiKeyId: apiKey.id, apiKey: { domainId: apiKey.domainId } };
+  return {
+    ...team,
+    apiKeyId: apiKey.id,
+    apiKey: { domainId: apiKey.domainId, permission: apiKey.permission },
+  };
 }

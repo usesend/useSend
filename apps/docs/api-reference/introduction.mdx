@@ -21,4 +21,8 @@ Authentication to Usend's API is performed via the Authorization header with a B
 Authorization: Bearer us_12345
 ```
 
-You can create a new token/API key under your useSend [Developer Settings](https://app.usesend.com/dev-settings/api-keys).
+Team admins can manage API keys in [Developer Settings](https://app.usesend.com/dev-settings/api-keys). Team members can view the key list.
+
+`SENDING` keys can only call `POST /v1/emails` and `POST /v1/emails/batch`.
+All other authenticated endpoints return `403 Forbidden`, including `GET /v1/emails/{id}` for messages sent with the same key, because that endpoint returns message content and recipients.
+Use a `FULL` key for those operations. Domain restrictions still apply to both key types.

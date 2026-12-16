@@ -1,6 +1,8 @@
 "use client";
 
-import { WebhookCallStatus, type Webhook } from "@prisma/client";
+import { WebhookCallStatus } from "@prisma/client";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "~/server/api/root";
 import { formatDistanceToNow } from "date-fns";
 import { Copy, Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
@@ -10,7 +12,11 @@ import { api } from "~/trpc/react";
 import { Badge } from "@usesend/ui/src/badge";
 import { WebhookStatusBadge } from "../webhook-status-badge";
 
-export function WebhookInfo({ webhook }: { webhook: Webhook }) {
+export function WebhookInfo({
+  webhook,
+}: {
+  webhook: inferRouterOutputs<AppRouter>["webhook"]["getById"];
+}) {
   const [showSecret, setShowSecret] = useState(false);
 
   const sevenDaysAgo = new Date();
@@ -47,6 +53,7 @@ export function WebhookInfo({ webhook }: { webhook: Webhook }) {
   );
 
   const handleCopySecret = () => {
+    if (!webhook.secret) return;
     navigator.clipboard.writeText(webhook.secret);
     toast.success("Secret copied to clipboard");
   };
@@ -109,36 +116,40 @@ export function WebhookInfo({ webhook }: { webhook: Webhook }) {
         </span>
       </div>
 
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">Signing Secret</span>
-          <div className="flex gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => setShowSecret(!showSecret)}
-              className="h-5 w-5 text-muted-foreground hover:text-foreground"
-            >
-              {showSecret ? (
-                <EyeOff className="h-3 w-3" />
-              ) : (
-                <Eye className="h-3 w-3" />
-              )}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={handleCopySecret}
-              className="h-5 w-5 text-muted-foreground hover:text-foreground"
-            >
-              <Copy className="h-3 w-3" />
-            </Button>
+      {webhook.secret && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-muted-foreground">
+              Signing Secret
+            </span>
+            <div className="flex gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setShowSecret(!showSecret)}
+                className="h-5 w-5 text-muted-foreground hover:text-foreground"
+              >
+                {showSecret ? (
+                  <EyeOff className="h-3 w-3" />
+                ) : (
+                  <Eye className="h-3 w-3" />
+                )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={handleCopySecret}
+                className="h-5 w-5 text-muted-foreground hover:text-foreground"
+              >
+                <Copy className="h-3 w-3" />
+              </Button>
+            </div>
           </div>
+          <code className="text-xs bg-muted px-2 py-1 rounded font-mono w-[240px] inline-block truncate">
+            {showSecret ? webhook.secret : "whsec_••••••••••••••••••••••••"}
+          </code>
         </div>
-        <code className="text-xs bg-muted px-2 py-1 rounded font-mono w-[240px] inline-block truncate">
-          {showSecret ? webhook.secret : "whsec_••••••••••••••••••••••••"}
-        </code>
-      </div>
+      )}
     </div>
   );
 }

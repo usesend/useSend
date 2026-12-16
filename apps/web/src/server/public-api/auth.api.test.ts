@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createSecureHash } from "~/server/crypto";
 
 const { mockDb, mockRedis } = vi.hoisted(() => ({
   mockDb: {
@@ -78,4 +79,50 @@ describe("public API auth middleware", () => {
 
     expect(response.status).toBe(403);
   });
+
+  it.each([
+    ["POST", "/emails", true],
+    ["POST", "/emails/batch", true],
+    ["GET", "/emails", false],
+    ["GET", "/emails/123", false],
+    ["PATCH", "/emails/123", false],
+    ["POST", "/emails/123/cancel", false],
+    ["GET", "/domains", false],
+    ["POST", "/campaigns", false],
+    ["DELETE", "/contactBooks/123", false],
+  ] as const)(
+    "checks key permissions for %s %s",
+    async (method, path, canSend) => {
+      const app = getApp();
+      app.on(method, `/v1${path}`, (c) => c.json(c.var.team.apiKey));
+      const token = "a".repeat(32);
+      const tokenHash = await createSecureHash(token);
+      mockDb.team.findUnique.mockResolvedValue({ id: 10 });
+      for (const permission of ["SENDING", "FULL"]) {
+        mockDb.apiKey.findUnique.mockResolvedValue({
+          id: 11,
+          teamId: 10,
+          domainId: 2,
+          tokenHash,
+          permission,
+        });
+        const response = await app.request(`http://localhost/api/v1${path}`, {
+          method,
+          headers: { Authorization: `Bearer us_testclient_${token}` },
+        });
+        if (permission === "FULL" || canSend) {
+          expect(response.status).toBe(200);
+          expect(await response.json()).toEqual({ domainId: 2, permission });
+        } else {
+          expect(response.status).toBe(403);
+          expect(await response.json()).toMatchObject({
+            error: {
+              code: "FORBIDDEN",
+              message: expect.stringContaining("SENDING"),
+            },
+          });
+        }
+      }
+    },
+  );
 });

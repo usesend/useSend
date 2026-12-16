@@ -9,7 +9,7 @@ import { z } from "zod";
 import { Trash2 } from "lucide-react";
 
 export const DeleteWebhook: React.FC<{
-  webhook: Webhook;
+  webhook: Pick<Webhook, "id" | "url">;
 }> = ({ webhook }) => {
   const deleteWebhookMutation = api.webhook.delete.useMutation();
   const utils = api.useUtils();

@@ -10,6 +10,7 @@ import {
 } from "@usesend/ui/src/table";
 import Spinner from "@usesend/ui/src/spinner";
 import { api } from "~/trpc/react";
+import { useTeam } from "~/providers/team-context";
 import { formatDistanceToNow } from "date-fns";
 import { Edit3, MoreVertical, Pause, Play } from "lucide-react";
 import { Button } from "@usesend/ui/src/button";
@@ -27,8 +28,9 @@ import { type Webhook } from "@prisma/client";
 import { WebhookStatusBadge } from "./webhook-status-badge";
 
 export function WebhookList() {
+  const { currentIsAdmin } = useTeam();
+  const columnCount = currentIsAdmin ? 5 : 4;
   const webhooksQuery = api.webhook.list.useQuery();
-  const testWebhook = api.webhook.test.useMutation();
   const setStatusMutation = api.webhook.setStatus.useMutation();
   const utils = api.useUtils();
   const router = useRouter();
@@ -64,15 +66,17 @@ export function WebhookList() {
               <TableHead>Status</TableHead>
               <TableHead>Last success</TableHead>
               <TableHead>Last failure</TableHead>
-              <TableHead className="rounded-tr-xl text-right">
-                Actions
-              </TableHead>
+              {currentIsAdmin && (
+                <TableHead className="rounded-tr-xl text-right">
+                  Actions
+                </TableHead>
+              )}
             </TableRow>
           </TableHeader>
           <TableBody>
             {webhooksQuery.isLoading ? (
               <TableRow className="h-32">
-                <TableCell colSpan={5} className="py-4 text-center">
+                <TableCell colSpan={columnCount} className="py-4 text-center">
                   <Spinner
                     className="mx-auto h-6 w-6"
                     innerSvgClass="stroke-primary"
@@ -81,7 +85,7 @@ export function WebhookList() {
               </TableRow>
             ) : webhooks.length === 0 ? (
               <TableRow className="h-32">
-                <TableCell colSpan={5} className="py-4 text-center">
+                <TableCell colSpan={columnCount} className="py-4 text-center">
                   <p>No webhooks configured</p>
                 </TableCell>
               </TableRow>
@@ -112,30 +116,32 @@ export function WebhookList() {
                         })
                       : "Never"}
                   </TableCell>
-                  <TableCell className="text-right">
-                    <div
-                      className="flex items-center justify-end"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <WebhookActions
-                        webhook={webhook}
-                        onEdit={() => setEditingId(webhook.id)}
-                        onToggleStatus={() =>
-                          handleToggleStatus(webhook.id, webhook.status)
-                        }
-                        isToggling={setStatusMutation.isPending}
-                      />
-                    </div>
-                    {editingId === webhook.id ? (
-                      <EditWebhookDialog
-                        webhook={webhook}
-                        open={editingId === webhook.id}
-                        onOpenChange={(open) =>
-                          setEditingId(open ? webhook.id : null)
-                        }
-                      />
-                    ) : null}
-                  </TableCell>
+                  {currentIsAdmin && (
+                    <TableCell className="text-right">
+                      <div
+                        className="flex items-center justify-end"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <WebhookActions
+                          webhook={webhook}
+                          onEdit={() => setEditingId(webhook.id)}
+                          onToggleStatus={() =>
+                            handleToggleStatus(webhook.id, webhook.status)
+                          }
+                          isToggling={setStatusMutation.isPending}
+                        />
+                      </div>
+                      {editingId === webhook.id ? (
+                        <EditWebhookDialog
+                          webhook={webhook}
+                          open={editingId === webhook.id}
+                          onOpenChange={(open) =>
+                            setEditingId(open ? webhook.id : null)
+                          }
+                        />
+                      ) : null}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))
             )}
@@ -152,7 +158,7 @@ function WebhookActions({
   onToggleStatus,
   isToggling,
 }: {
-  webhook: Webhook;
+  webhook: Omit<Webhook, "secret">;
   onEdit: () => void;
   onToggleStatus: () => void;
   isToggling: boolean;

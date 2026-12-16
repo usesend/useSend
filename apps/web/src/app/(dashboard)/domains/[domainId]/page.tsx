@@ -1,6 +1,8 @@
 "use client";
 
 import { api } from "~/trpc/react";
+import { TeamAdminAction } from "~/components/team/TeamAdminAction";
+import { useTeam } from "~/providers/team-context";
 import { DomainStatus } from "@prisma/client";
 import {
   Breadcrumb,
@@ -98,8 +100,8 @@ export default function DomainItemPage({
                 />
               </div>
             </div>
-            <div className="flex gap-4">
-              <div>
+            <div className="flex items-center gap-4">
+              <TeamAdminAction resource="domains">
                 <Button variant="outline" onClick={handleVerify}>
                   {domainQuery.data?.isVerifying
                     ? "Verifying..."
@@ -107,7 +109,7 @@ export default function DomainItemPage({
                       ? "Verify again"
                       : "Verify domain"}
                 </Button>
-              </div>
+              </TeamAdminAction>
               {domainQuery.data ? (
                 <SendTestMail domain={domainQuery.data} />
               ) : null}
@@ -180,6 +182,7 @@ export default function DomainItemPage({
 }
 
 const DomainSettings: React.FC<{ domain: DomainResponse }> = ({ domain }) => {
+  const { currentIsAdmin } = useTeam();
   const updateDomain = api.domain.updateDomain.useMutation();
   const utils = api.useUtils();
 
@@ -222,6 +225,7 @@ const DomainSettings: React.FC<{ domain: DomainResponse }> = ({ domain }) => {
           Track any links in your emails content.{" "}
         </p>
         <Switch
+          disabled={!currentIsAdmin}
           checked={clickTracking}
           onCheckedChange={handleClickTrackingChange}
           className="data-[state=checked]:bg-success"
@@ -236,20 +240,23 @@ const DomainSettings: React.FC<{ domain: DomainResponse }> = ({ domain }) => {
           rate of your emails.
         </p>
         <Switch
+          disabled={!currentIsAdmin}
           checked={openTracking}
           onCheckedChange={handleOpenTrackingChange}
           className="data-[state=checked]:bg-success"
         />
       </div>
 
-      <div className="flex flex-col gap-2">
-        <p className="font-semibold text-lg text-destructive">Danger</p>
+      {currentIsAdmin && (
+        <div className="flex flex-col gap-2">
+          <p className="font-semibold text-lg text-destructive">Danger</p>
 
-        <p className="text-destructive text-sm font-semibold">
-          Deleting a domain will stop sending emails with this domain.
-        </p>
-        <DeleteDomain domain={domain} />
-      </div>
+          <p className="text-destructive text-sm font-semibold">
+            Deleting a domain will stop sending emails with this domain.
+          </p>
+          <DeleteDomain domain={domain} />
+        </div>
+      )}
     </div>
   );
 };
