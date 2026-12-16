@@ -57,6 +57,7 @@
     "chrono-node": "^2.8.0",
     "date-fns": "^4.1.0",
     "emoji-picker-react": "^4.12.2",
+    "fakeout": "1.0.145",
     "framer-motion": "^12.9.2",
     "hono": "^4.13.18",
     "html-to-text": "^9.0.5",

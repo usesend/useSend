@@ -180,6 +180,48 @@ describe("authOptions", () => {
       });
     });
 
+    function requestFor(email: string) {
+      return {
+        ...request,
+        user: { ...request.user, email },
+        account: { ...request.account, providerAccountId: email },
+      };
+    }
+
+    it.each([
+      "user@euploading.com",
+      "user@MAILINATOR.Com",
+      "user@inbox.sub.euploading.com",
+      "user@euploading.com.",
+    ])("returns the normal URL before issuing a code for %s", async (email) => {
+      await expect(signIn(requestFor(email))).resolves.toBe(
+        "https://app.example.com/api/auth/verify-request?provider=email&type=email",
+      );
+      expect(mocks.increment).not.toHaveBeenCalled();
+      expect(mocks.deleteCodes).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      "user@gmail.com",
+      "user@my-euploading.com",
+      "user@euploading.com.example.org",
+    ])("allows a code for %s", async (email) => {
+      await expect(signIn(requestFor(email))).resolves.toBe(true);
+      expect(mocks.deleteCodes).toHaveBeenCalledOnce();
+    });
+
+    it.each(["github", "google"])(
+      "allows %s sign-in with a listed domain",
+      async (provider) => {
+        await expect(
+          signIn({
+            user: { ...request.user, email: "user@euploading.com" },
+            account: { provider, type: "oauth", providerAccountId: "123" },
+          }),
+        ).resolves.toBe(true);
+      },
+    );
+
     it("allows the first invited request after five self-hosted rejections", async () => {
       mocks.env.NEXT_PUBLIC_IS_CLOUD = false;
       mocks.userFindFirst.mockResolvedValue({ id: 1 });
@@ -208,14 +250,7 @@ describe("authOptions", () => {
         "https://app.example.com/api/auth/verify-request?provider=email&type=email",
       );
       expect(mocks.deleteCodes).toHaveBeenCalledTimes(5);
-      const other = "other@example.com";
-      await expect(
-        signIn({
-          ...request,
-          user: { ...request.user, email: other },
-          account: { ...request.account, providerAccountId: other },
-        }),
-      ).resolves.toBe(true);
+      await expect(signIn(requestFor("other@example.com"))).resolves.toBe(true);
     });
 
     it("fails open on Redis errors", async () => {
@@ -233,18 +268,18 @@ describe("authOptions", () => {
     });
   });
 
-  it("samples the full five-character base-36 code space uniformly with crypto", async () => {
+  it("samples the full eight-character base-36 code space uniformly with crypto", async () => {
     const email = authOptions.providers.find((p) => p.type === "email");
     const generate = email?.options.generateVerificationToken;
     if (!generate) throw new Error("Missing email code generator");
 
     // Exercise every symbol at every position without a flaky statistical test.
     for (const digit of "0123456789abcdefghijklmnopqrstuvwxyz") {
-      const expected = digit.repeat(5);
+      const expected = digit.repeat(8);
       mocks.randomInt.mockReturnValueOnce(parseInt(expected, 36));
       const code = await generate();
-      expect(mocks.randomInt).toHaveBeenLastCalledWith(36 ** 5);
-      expect(code).toMatch(/^[a-z0-9]{5}$/);
+      expect(mocks.randomInt).toHaveBeenLastCalledWith(36 ** 8);
+      expect(code).toMatch(/^[a-z0-9]{8}$/);
       expect(code).toBe(expected);
     }
   });

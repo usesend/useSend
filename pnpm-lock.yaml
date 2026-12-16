@@ -244,6 +244,9 @@ importers:
       emoji-picker-react:
         specifier: ^4.12.2
         version: 4.19.1(react@19.1.10)
+      fakeout:
+        specifier: 1.0.145
+        version: 1.0.145
       framer-motion:
         specifier: ^12.9.2
         version: 12.42.2(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
@@ -4918,6 +4921,10 @@ packages:
 
   extend@3.0.2:
     resolution: {integrity: sha512-fjquC59cD7CyW6urNXK0FBufkZcoiGG80wTuPujX590cB5Ttln20E2UB4S/WARVqhXffZl2LNgS+gQdPIIim/g==}
+
+  fakeout@1.0.145:
+    resolution: {integrity: sha512-m/m/7sykwn+HzAfX45S4zwUK3xpUBvQlFKJo3dcrV9/x2zukRZAcNlyFkn83ccMcln4n7b7WCLTW8rmgQQh1Cg==}
+    engines: {node: '>=18'}
 
   fast-check@3.23.2:
     resolution: {integrity: sha512-h5+1OzzfCC3Ef7VbtKdcv7zsstUQwUDlYpUTvjeUsJAssPgLn7QzbboPtL5ro04Mq0rPOsMzl7q5hIbRs2wD1A==}
@@ -12254,6 +12261,8 @@ snapshots:
       is-extendable: 0.1.1
 
   extend@3.0.2: {}
+
+  fakeout@1.0.145: {}
 
   fast-check@3.23.2:
     dependencies:
