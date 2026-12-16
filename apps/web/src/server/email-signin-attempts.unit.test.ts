@@ -41,7 +41,6 @@ vi.mock("~/server/logger/log", () => ({
 }));
 
 import {
-  EMAIL_SIGNIN_ATTEMPT_WINDOW_SECONDS,
   MAX_EMAIL_SIGNIN_FAILURES,
   REDIS_TIMEOUT_MS,
   handleEmailSignInCallback,
@@ -146,7 +145,7 @@ describe("email sign-in attempt limit", () => {
       expect.stringContaining("EXPIRE"),
       1,
       KEY,
-      EMAIL_SIGNIN_ATTEMPT_WINDOW_SECONDS,
+      15 * 60,
     );
   });
 
