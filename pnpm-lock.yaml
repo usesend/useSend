@@ -265,6 +265,9 @@ importers:
       jsx-email:
         specifier: ^2.8.4
         version: 2.8.4(@jsx-email/plugin-inline@1.0.1)(@jsx-email/plugin-minify@1.0.2)(@jsx-email/plugin-pretty@1.0.0)(@types/node@22.20.1)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(jiti@2.7.0)(lightningcss@1.32.0)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)(supports-color@10.2.2)(typescript@5.9.3)(yaml@2.9.0)
+      lru-cache:
+        specifier: ^11.5.3
+        version: 11.5.3
       lucide-react:
         specifier: ^0.503.0
         version: 0.503.0(react@19.1.10)

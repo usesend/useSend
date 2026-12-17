@@ -64,6 +64,7 @@
     "htmlparser2": "^10.1.0",
     "ioredis": "5.10.1",
     "jsx-email": "^2.8.4",
+    "lru-cache": "^11.5.3",
     "lucide-react": "^0.503.0",
     "mime-types": "^3.0.1",
     "nanoid": "^5.1.5",
