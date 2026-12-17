@@ -328,7 +328,7 @@ export const authOptions: NextAuthOptions = {
           isBlockedSignInDomain(domain) ||
           (await isEmailSignInRequestLimited(identifier)) ||
           !(await hasSignInMailRoute(domain)) ||
-          (await isGlobalEmailSignInLimited())
+          (await isGlobalEmailSignInLimited(identifier))
         ) {
           return emailVerificationRequestUrl();
         }

@@ -79,7 +79,7 @@ export async function isEmailSignInRequestLimited(identifier: string) {
   }
 }
 
-const GLOBAL_SIGNIN_LIMIT = 30;
+const GLOBAL_SIGNIN_LIMITS = { unverified: 30, verified: 100 };
 const GLOBAL_SIGNIN_WINDOW_MS = 10 * 60 * 1000;
 
 // Count only admitted requests in a rolling window, atomically across replicas.
@@ -96,21 +96,28 @@ redis.call("PEXPIRE", KEYS[1], ARGV[1])
 return 0
 `;
 
-export async function isGlobalEmailSignInLimited() {
+export async function isGlobalEmailSignInLimited(identifier: string) {
+  const user = await db.user.findUnique({
+    where: { email: identifier },
+    select: { emailVerified: true },
+  });
+  const bucket = user?.emailVerified ? "verified" : "unverified";
+  const limit = GLOBAL_SIGNIN_LIMITS[bucket];
+
   try {
     const limited = await withRedisTimeout(
       getRedis().eval(
         GLOBAL_SIGNIN_SCRIPT,
         1,
-        redisKey("auth-email-global"),
+        redisKey(`auth-email-global:${bucket}`),
         GLOBAL_SIGNIN_WINDOW_MS,
-        GLOBAL_SIGNIN_LIMIT,
+        limit,
         crypto.randomUUID(),
       ),
     );
     if (limited === 1) {
       logger.warn(
-        { limit: GLOBAL_SIGNIN_LIMIT, windowMs: GLOBAL_SIGNIN_WINDOW_MS },
+        { bucket, limit, windowMs: GLOBAL_SIGNIN_WINDOW_MS },
         "Global email sign-in limit exceeded",
       );
       return true;

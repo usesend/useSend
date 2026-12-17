@@ -19,7 +19,10 @@ async function lookupMailRoute(domain: string) {
         throw error;
       });
     if (mx === null) return false;
-    if (mx.length) return true;
+    if (mx.length) {
+      // RFC 7505: a Null MX explicitly declines mail, even with A/AAAA records.
+      return mx.some(({ exchange }) => exchange !== "" && exchange !== ".");
+    }
 
     // RFC 5321 implicit MX: either address family can receive mail.
     const [ipv4, ipv6] = await Promise.allSettled([

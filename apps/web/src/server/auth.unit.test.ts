@@ -250,6 +250,7 @@ describe("authOptions", () => {
     ])("returns the normal URL before issuing a code for %s", async (email) => {
       await expect(signIn(requestFor(email))).resolves.toBe(neutralUrl);
       expect(mocks.resolveMx).not.toHaveBeenCalled();
+      expect(mocks.userFindUnique).not.toHaveBeenCalled();
       expect(mocks.increment).not.toHaveBeenCalled();
       expect(mocks.deleteCodes).not.toHaveBeenCalled();
     });
@@ -264,6 +265,25 @@ describe("authOptions", () => {
       expect(mocks.increment).toHaveBeenCalledTimes(2);
       expect(mocks.deleteCodes).not.toHaveBeenCalled();
     });
+
+    it.each([
+      ["example.edu", ""],
+      ["null-mx.com", "."],
+    ])(
+      "declines Null MX for %s without an address fallback",
+      async (domain, exchange) => {
+        mocks.resolveMx.mockResolvedValueOnce([{ priority: 0, exchange }]);
+        mocks.resolve4.mockResolvedValue(["192.0.2.1"]);
+        await expect(signIn(requestFor(`user@${domain}`))).resolves.toBe(
+          neutralUrl,
+        );
+        expect(mocks.resolveMx).toHaveBeenCalledWith(domain);
+        expect(mocks.resolve4).not.toHaveBeenCalled();
+        expect(mocks.resolve6).not.toHaveBeenCalled();
+        expect(mocks.userFindUnique).not.toHaveBeenCalled();
+        expect(mocks.deleteCodes).not.toHaveBeenCalled();
+      },
+    );
 
     it("declines a domain with no MX, A or AAAA", async () => {
       mocks.resolveMx.mockRejectedValueOnce({ code: "ENODATA" });
@@ -391,11 +411,12 @@ describe("authOptions", () => {
       );
 
       await expect(signIn(request)).resolves.toBe(neutralUrl);
+      expect(mocks.userFindUnique).toHaveBeenCalledTimes(5);
       expect(mocks.deleteCodes).toHaveBeenCalledTimes(5);
       await expect(signIn(requestFor("other@usesend.com"))).resolves.toBe(true);
     });
 
-    it("limits requests across addresses and logs a warning without replacing a code", async () => {
+    it("shares the 30-code limit between new and unverified users only", async () => {
       for (let i = 0; i < 30; i++) {
         await expect(signIn(requestFor(`user${i}@quota.com`))).resolves.toBe(
           true,
@@ -404,20 +425,48 @@ describe("authOptions", () => {
       expect(mocks.resolveMx).toHaveBeenCalledOnce();
       expect(mocks.resolve4).not.toHaveBeenCalled();
       expect(mocks.resolve6).not.toHaveBeenCalled();
+      mocks.userFindUnique.mockResolvedValueOnce({ emailVerified: null });
       await expect(signIn(request)).resolves.toBe(neutralUrl);
+      expect(mocks.userFindUnique).toHaveBeenLastCalledWith({
+        where: { email: address },
+        select: { emailVerified: true },
+      });
       expect(mocks.increment).toHaveBeenCalledWith(
         expect.any(String),
         1,
-        "test:auth-email-global",
+        "test:auth-email-global:unverified",
         600000,
         30,
         expect.any(String),
       );
       expect(mocks.warn).toHaveBeenCalledWith(
-        { limit: 30, windowMs: 600000 },
+        { bucket: "unverified", limit: 30, windowMs: 600000 },
         "Global email sign-in limit exceeded",
       );
       expect(mocks.deleteCodes).toHaveBeenCalledTimes(30);
+
+      mocks.userFindUnique.mockResolvedValueOnce({ emailVerified: new Date() });
+      await expect(signIn(requestFor("member@usesend.com"))).resolves.toBe(
+        true,
+      );
+    });
+
+    it("gives verified users an independent 100-code limit", async () => {
+      mocks.userFindUnique.mockResolvedValue({ emailVerified: new Date() });
+      for (let i = 0; i < 100; i++) {
+        await expect(
+          signIn(requestFor(`member${i}@usesend.com`)),
+        ).resolves.toBe(true);
+      }
+      await expect(signIn(request)).resolves.toBe(neutralUrl);
+      expect(mocks.deleteCodes).toHaveBeenCalledTimes(100);
+      expect(mocks.warn).toHaveBeenCalledWith(
+        { bucket: "verified", limit: 100, windowMs: 600000 },
+        "Global email sign-in limit exceeded",
+      );
+
+      mocks.userFindUnique.mockResolvedValueOnce(null);
+      await expect(signIn(requestFor("first@usesend.com"))).resolves.toBe(true);
     });
 
     it("fails open if the global Redis counter is unavailable", async () => {
