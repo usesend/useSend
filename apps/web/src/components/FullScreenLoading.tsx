@@ -7,6 +7,7 @@ export const FullScreenLoading = () => {
     <div className="flex items-center justify-center min-h-screen">
       <Image
         src={"/logo-squircle.png"}
+        unoptimized
         alt="useSend"
         width={45}
         height={45}
