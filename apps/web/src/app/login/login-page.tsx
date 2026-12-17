@@ -149,6 +149,7 @@ export default function LoginPage({
       <div className="flex w-full max-w-[416px] flex-col gap-6">
         <Image
           src={"/logo-squircle.png"}
+          unoptimized
           alt="useSend"
           width={50}
           height={50}
