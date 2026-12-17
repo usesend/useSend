@@ -37,6 +37,10 @@ const mocks = vi.hoisted(() => {
 
   return {
     env,
+    resolveMx: vi.fn(),
+    resolve4: vi.fn(),
+    resolve6: vi.fn(),
+    cancel: vi.fn(),
     increment: vi.fn(),
     deleteCodes: vi.fn(),
     randomInt: vi.fn(),
@@ -58,6 +62,14 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock("node:crypto", () => ({ randomInt: mocks.randomInt }));
+vi.mock("node:dns/promises", () => ({
+  Resolver: class {
+    resolveMx = mocks.resolveMx;
+    resolve4 = mocks.resolve4;
+    resolve6 = mocks.resolve6;
+    cancel = mocks.cancel;
+  },
+}));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: mocks.getCookie }),
 }));
@@ -176,23 +188,33 @@ describe("authOptions", () => {
 
   describe("email verification requests", () => {
     const signIn = authOptions.callbacks!.signIn!;
+    const address = "new@usesend.com";
+    const neutralUrl =
+      "https://app.example.com/api/auth/verify-request?provider=email&type=email";
     const request = {
-      user: { ...newUser, id: 1 },
+      user: { ...newUser, id: 1, email: address },
       account: {
         type: "email" as const,
         provider: "email",
-        providerAccountId: newUser.email,
+        providerAccountId: address,
       },
       email: { verificationRequest: true },
     };
 
     beforeEach(() => {
+      mocks.resolveMx.mockResolvedValue([
+        { priority: 10, exchange: "mx.usesend.com" },
+      ]);
+      mocks.resolve4.mockResolvedValue([]);
+      mocks.resolve6.mockResolvedValue([]);
       const counts = new Map<string, number>();
-      mocks.increment.mockImplementation(async (_script, _keys, key) => {
-        const count = (counts.get(key) ?? 0) + 1;
-        counts.set(key, count);
-        return count;
-      });
+      mocks.increment.mockImplementation(
+        async (_script, _keys, key, _ttl, limit) => {
+          const count = (counts.get(key) ?? 0) + 1;
+          counts.set(key, count);
+          return limit === undefined ? count : Number(count > limit);
+        },
+      );
     });
 
     function requestFor(email: string) {
@@ -204,10 +226,8 @@ describe("authOptions", () => {
     }
 
     it("returns the normal verification URL without issuing a configured admin code", async () => {
-      mocks.env.ADMIN_EMAIL = " New@Example.com ";
-      await expect(signIn(request)).resolves.toBe(
-        "https://app.example.com/api/auth/verify-request?provider=email&type=email",
-      );
+      mocks.env.ADMIN_EMAIL = " New@UseSend.com ";
+      await expect(signIn(request)).resolves.toBe(neutralUrl);
       expect(mocks.increment).not.toHaveBeenCalled();
       expect(mocks.deleteCodes).not.toHaveBeenCalled();
     });
@@ -217,16 +237,106 @@ describe("authOptions", () => {
       "user@MAILINATOR.Com",
       "user@inbox.sub.euploading.com",
       "user@euploading.com.",
+      "user@example.com",
+      "user@EXAMPLE.ORG.",
+      "user@mail.example。org",
+      "user@example.net",
+      "user@mail.example.org",
+      "user@shop.example",
+      "user@mail.test",
+      "user@mail.invalid",
+      "user@mail.localhost",
+      "user@corp.local",
     ])("returns the normal URL before issuing a code for %s", async (email) => {
-      await expect(signIn(requestFor(email))).resolves.toBe(
-        "https://app.example.com/api/auth/verify-request?provider=email&type=email",
-      );
+      await expect(signIn(requestFor(email))).resolves.toBe(neutralUrl);
+      expect(mocks.resolveMx).not.toHaveBeenCalled();
+      expect(mocks.userFindUnique).not.toHaveBeenCalled();
       expect(mocks.increment).not.toHaveBeenCalled();
       expect(mocks.deleteCodes).not.toHaveBeenCalled();
     });
 
+    it("caches NXDOMAIN by domain without using the global quota", async () => {
+      mocks.resolveMx.mockRejectedValueOnce({ code: "ENOTFOUND" });
+      for (const email of ["one@Missing.com.", "two@missing.com"]) {
+        await expect(signIn(requestFor(email))).resolves.toBe(neutralUrl);
+      }
+      expect(mocks.resolveMx).toHaveBeenCalledOnce();
+      expect(mocks.resolve4).not.toHaveBeenCalled();
+      expect(mocks.increment).toHaveBeenCalledTimes(2);
+      expect(mocks.deleteCodes).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["example.edu", ""],
+      ["null-mx.com", "."],
+    ])(
+      "declines Null MX for %s without an address fallback",
+      async (domain, exchange) => {
+        mocks.resolveMx.mockResolvedValueOnce([{ priority: 0, exchange }]);
+        mocks.resolve4.mockResolvedValue(["192.0.2.1"]);
+        await expect(signIn(requestFor(`user@${domain}`))).resolves.toBe(
+          neutralUrl,
+        );
+        expect(mocks.resolveMx).toHaveBeenCalledWith(domain);
+        expect(mocks.resolve4).not.toHaveBeenCalled();
+        expect(mocks.resolve6).not.toHaveBeenCalled();
+        expect(mocks.userFindUnique).not.toHaveBeenCalled();
+        expect(mocks.deleteCodes).not.toHaveBeenCalled();
+      },
+    );
+
+    it("declines a domain with no MX, A or AAAA", async () => {
+      mocks.resolveMx.mockRejectedValueOnce({ code: "ENODATA" });
+      mocks.resolve4.mockRejectedValueOnce({ code: "ENODATA" });
+      mocks.resolve6.mockRejectedValueOnce({ code: "ENODATA" });
+      await expect(signIn(requestFor("user@no-route.com"))).resolves.toBe(
+        neutralUrl,
+      );
+      expect(mocks.deleteCodes).not.toHaveBeenCalled();
+    });
+
+    it.each([4, 6])("accepts an IPv%i-only implicit MX", async (family) => {
+      mocks.resolveMx.mockResolvedValueOnce([]);
+      if (family === 4) mocks.resolve4.mockResolvedValueOnce(["192.0.2.1"]);
+      else mocks.resolve6.mockResolvedValueOnce(["2001:db8::1"]);
+      await expect(signIn(requestFor(`user@ip${family}.com`))).resolves.toBe(
+        true,
+      );
+    });
+
+    it("fails open without caching transient DNS errors", async () => {
+      const req = requestFor("user@temporary.com");
+      mocks.resolveMx.mockRejectedValueOnce({ code: "ESERVFAIL" });
+      await expect(signIn(req)).resolves.toBe(true);
+      mocks.resolveMx.mockResolvedValueOnce([]);
+      mocks.resolve6.mockRejectedValueOnce({ code: "ETIMEOUT" });
+      await expect(signIn(req)).resolves.toBe(true);
+      mocks.resolveMx.mockRejectedValueOnce({ code: "ENOTFOUND" });
+      await expect(signIn(req)).resolves.toBe(neutralUrl);
+    });
+
+    it("cancels slow DNS and issues the code after 1.5 seconds", async () => {
+      vi.useFakeTimers();
+      try {
+        mocks.resolveMx.mockImplementationOnce(
+          () =>
+            new Promise((_, reject) => {
+              mocks.cancel.mockImplementationOnce(() =>
+                reject({ code: "ECANCELLED" }),
+              );
+            }),
+        );
+        const result = signIn(requestFor("user@slow.com"));
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(mocks.cancel).toHaveBeenCalledOnce();
+        await expect(result).resolves.toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("rejects outstanding codes for the configured admin", async () => {
-      mocks.env.ADMIN_EMAIL = newUser.email;
+      mocks.env.ADMIN_EMAIL = address;
       await expect(signIn({ ...request, email: undefined })).resolves.toBe(
         false,
       );
@@ -243,7 +353,7 @@ describe("authOptions", () => {
 
     it("keeps email sign-in available to the self-hosted configured admin", async () => {
       mocks.env.NEXT_PUBLIC_IS_CLOUD = false;
-      mocks.env.ADMIN_EMAIL = newUser.email;
+      mocks.env.ADMIN_EMAIL = address;
       mocks.userFindUnique.mockResolvedValue({ id: 1 });
       await expect(signIn(request)).resolves.toBe(true);
       expect(mocks.deleteCodes).toHaveBeenCalledOnce();
@@ -255,7 +365,8 @@ describe("authOptions", () => {
     it.each([
       "user@gmail.com",
       "user@my-euploading.com",
-      "user@euploading.com.example.org",
+      "user@euploading.com.myexample.org",
+      "user@contest.com",
     ])("allows a code for %s", async (email) => {
       await expect(signIn(requestFor(email))).resolves.toBe(true);
       expect(mocks.deleteCodes).toHaveBeenCalledOnce();
@@ -284,7 +395,7 @@ describe("authOptions", () => {
 
       mocks.inviteFindFirst.mockResolvedValue({ id: "invite_1" });
       await expect(signIn(request)).resolves.toBe(true);
-      expect(mocks.increment).toHaveBeenCalledOnce();
+      expect(mocks.increment).toHaveBeenCalledTimes(2);
       expect(mocks.deleteCodes).toHaveBeenCalledOnce();
     });
 
@@ -295,15 +406,75 @@ describe("authOptions", () => {
       expect(mocks.increment).toHaveBeenCalledWith(
         expect.stringContaining("EXPIRE"),
         1,
-        "test:auth-email-requests:new@example.com",
+        `test:auth-email-requests:${address}`,
         900,
       );
 
-      await expect(signIn(request)).resolves.toBe(
-        "https://app.example.com/api/auth/verify-request?provider=email&type=email",
-      );
+      await expect(signIn(request)).resolves.toBe(neutralUrl);
+      expect(mocks.userFindUnique).toHaveBeenCalledTimes(5);
       expect(mocks.deleteCodes).toHaveBeenCalledTimes(5);
-      await expect(signIn(requestFor("other@example.com"))).resolves.toBe(true);
+      await expect(signIn(requestFor("other@usesend.com"))).resolves.toBe(true);
+    });
+
+    it("shares the 30-code limit between new and unverified users only", async () => {
+      for (let i = 0; i < 30; i++) {
+        await expect(signIn(requestFor(`user${i}@quota.com`))).resolves.toBe(
+          true,
+        );
+      }
+      expect(mocks.resolveMx).toHaveBeenCalledOnce();
+      expect(mocks.resolve4).not.toHaveBeenCalled();
+      expect(mocks.resolve6).not.toHaveBeenCalled();
+      mocks.userFindUnique.mockResolvedValueOnce({ emailVerified: null });
+      await expect(signIn(request)).resolves.toBe(neutralUrl);
+      expect(mocks.userFindUnique).toHaveBeenLastCalledWith({
+        where: { email: address },
+        select: { emailVerified: true },
+      });
+      expect(mocks.increment).toHaveBeenCalledWith(
+        expect.any(String),
+        1,
+        "test:auth-email-global:unverified",
+        600000,
+        30,
+        expect.any(String),
+      );
+      expect(mocks.warn).toHaveBeenCalledWith(
+        { bucket: "unverified", limit: 30, windowMs: 600000 },
+        "Global email sign-in limit exceeded",
+      );
+      expect(mocks.deleteCodes).toHaveBeenCalledTimes(30);
+
+      mocks.userFindUnique.mockResolvedValueOnce({ emailVerified: new Date() });
+      await expect(signIn(requestFor("member@usesend.com"))).resolves.toBe(
+        true,
+      );
+    });
+
+    it("gives verified users an independent 100-code limit", async () => {
+      mocks.userFindUnique.mockResolvedValue({ emailVerified: new Date() });
+      for (let i = 0; i < 100; i++) {
+        await expect(
+          signIn(requestFor(`member${i}@usesend.com`)),
+        ).resolves.toBe(true);
+      }
+      await expect(signIn(request)).resolves.toBe(neutralUrl);
+      expect(mocks.deleteCodes).toHaveBeenCalledTimes(100);
+      expect(mocks.warn).toHaveBeenCalledWith(
+        { bucket: "verified", limit: 100, windowMs: 600000 },
+        "Global email sign-in limit exceeded",
+      );
+
+      mocks.userFindUnique.mockResolvedValueOnce(null);
+      await expect(signIn(requestFor("first@usesend.com"))).resolves.toBe(true);
+    });
+
+    it("fails open if the global Redis counter is unavailable", async () => {
+      mocks.increment
+        .mockResolvedValueOnce(1)
+        .mockRejectedValueOnce(new Error("unavailable"));
+      await expect(signIn(request)).resolves.toBe(true);
+      expect(mocks.deleteCodes).toHaveBeenCalledOnce();
     });
 
     it("fails open on Redis errors", async () => {
