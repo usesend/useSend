@@ -53,6 +53,7 @@
     "dev": {
       "cache": false,
       "persistent": true,
+      "passThroughEnv": ["ORIGIN_AUTH_SECRET"],
       "dependsOn": [
         "db:generate"
       ]
