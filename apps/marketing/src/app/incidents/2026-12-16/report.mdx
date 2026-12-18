@@ -1,0 +1,35 @@
+# Incident report: unauthorized account access (December 15–16, 2026)
+
+<time dateTime="2026-12-18" className="block font-sans text-sm text-muted-foreground">Published December 18, 2026</time>
+
+**Status:** Resolved. We're monitoring and finishing follow-up work.
+
+## What happened
+
+Between December 15 at 20:07 UTC and December 16 at 21:05 UTC, an attacker got into some useSend Cloud accounts through a weakness in email sign-in. They used those accounts to send scam emails (fake job offers posing as Amazon). They also used an admin account to look up team details.
+
+## Why it happened
+
+Sign-in codes weren't random enough, so they could be predicted. The issue was reported to us earlier, and our first fix (December 12) didn't fully solve it. That's on us.
+
+## Who was affected
+
+- A small number of customer teams had scam emails sent from their accounts. We've emailed each of them directly.
+- Team details (names, email addresses, domains) may have been viewed through the admin account.
+- We found no access to payment details or AWS credentials, and no bulk export of contacts or email history.
+
+## What we did
+
+- Signed the attacker out everywhere and removed everything they created.
+- Fixed sign-in: codes are now secure and longer, expire after 15 minutes, and are rate-limited.
+- Tightened account security: admin accounts no longer use email codes, only team admins can manage API keys, webhooks and domains, and linked Google/GitHub logins must have a verified email.
+- Blocked the attacker's network.
+- Added automatic alerts for suspicious sign-in activity.
+- Released v1.11.1 for self-hosted users.
+
+## What you should do
+
+- **Cloud customers:** nothing is required. Check your team members, API keys and webhooks, and remove anything you don't recognize. You don't need to rotate existing API keys.
+- **Self-hosted users with email sign-in:** upgrade to v1.11.1 ([advisory](https://github.com/usesend/useSend/security/advisories/GHSA-3xfc-489w-pv9m)).
+
+Questions: [hey@usesend.com](mailto:hey@usesend.com)
