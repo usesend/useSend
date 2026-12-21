@@ -111,6 +111,7 @@ export const contactsRouter = createTRPCRouter({
           createdAt: true,
           contactBookId: true,
           unsubscribeReason: true,
+          doubleOptInConfirmedAt: true,
         },
         orderBy: {
           createdAt: "desc",
@@ -283,6 +284,7 @@ export const contactsRouter = createTRPCRouter({
           subscribed: true,
           unsubscribeReason: true,
           createdAt: true,
+          doubleOptInConfirmedAt: true,
         },
         orderBy: {
           createdAt: "desc",

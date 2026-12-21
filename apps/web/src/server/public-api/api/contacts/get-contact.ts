@@ -1,9 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
-import { getTeamFromToken } from "~/server/public-api/auth";
 import { db } from "~/server/db";
-import { UnsendApiError } from "../../api-error";
-import { getContactBook } from "../../api-utils";
+import { UnsendApiError } from "~/server/public-api/api-error";
+import { getContactBook } from "~/server/public-api/api-utils";
 
 const route = createRoute({
   method: "get",
@@ -40,6 +39,16 @@ const route = createRoute({
             contactBookId: z.string(),
             createdAt: z.string(),
             updatedAt: z.string(),
+            doubleOptInConfirmedAt: z
+              .string()
+              .datetime()
+              .nullable()
+              .optional()
+              .openapi({
+                description:
+                  "When this email address was confirmed via double opt-in. Null if no timestamp was recorded, including confirmations before tracking began.",
+                example: "2026-02-08T10:15:00.000Z",
+              }),
           }),
         },
       },

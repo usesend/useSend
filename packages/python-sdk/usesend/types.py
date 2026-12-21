@@ -352,6 +352,7 @@ class ContactListItem(TypedDict, total=False):
     contactBookId: str
     createdAt: str
     updatedAt: str
+    doubleOptInConfirmedAt: Optional[str]
 
 
 ContactList = List[ContactListItem]
@@ -395,6 +396,7 @@ class Contact(TypedDict, total=False):
     contactBookId: str
     createdAt: str
     updatedAt: str
+    doubleOptInConfirmedAt: Optional[str]
 
 
 class ContactUpsert(TypedDict, total=False):
