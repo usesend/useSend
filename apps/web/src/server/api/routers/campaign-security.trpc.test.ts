@@ -1,24 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockDb, mockValidateDomainFromEmail, mockReviewHoldFor } = vi.hoisted(() => ({
-  mockReviewHoldFor: vi.fn(),
-  mockDb: {
-    $transaction: vi.fn(),
-    $queryRaw: vi.fn(),
-    teamUser: {
-      findFirst: vi.fn(),
+const { mockDb, mockValidateDomainFromEmail, mockReviewHoldFor } = vi.hoisted(
+  () => ({
+    mockReviewHoldFor: vi.fn(),
+    mockDb: {
+      $transaction: vi.fn(),
+      $queryRaw: vi.fn(),
+      teamUser: {
+        findFirst: vi.fn(),
+      },
+      campaign: {
+        findUnique: vi.fn(),
+        update: vi.fn(),
+        create: vi.fn(),
+      },
+      contactBook: {
+        findUnique: vi.fn(),
+      },
+      contactSegment: { findUnique: vi.fn() },
     },
-    campaign: {
-      findUnique: vi.fn(),
-      update: vi.fn(),
-      create: vi.fn(),
-    },
-    contactBook: {
-      findUnique: vi.fn(),
-    },
-  },
-  mockValidateDomainFromEmail: vi.fn(),
-}));
+    mockValidateDomainFromEmail: vi.fn(),
+  }),
+);
 
 vi.mock("~/server/db", () => ({
   db: mockDb,
@@ -77,6 +80,9 @@ describe("campaignRouter.updateCampaign authorization", () => {
       id: "camp_1",
       teamId: 10,
       domainId: 2,
+      status: "DRAFT",
+      contactBookId: "cb_1",
+      contactSegmentId: null,
     });
 
     mockDb.campaign.update.mockResolvedValue({
@@ -91,6 +97,62 @@ describe("campaignRouter.updateCampaign authorization", () => {
       teamId: 10,
     });
   });
+
+  it("hides the book from older workers when selecting a segment", async () => {
+    mockDb.contactBook.findUnique.mockResolvedValue({ id: "cb_1" });
+    mockDb.contactSegment.findUnique.mockResolvedValue({
+      name: "Paid",
+      filters: {
+        conditions: [{ field: "plan", operator: "equals", value: "paid" }],
+      },
+    });
+    await createCaller(getContext()).updateCampaign({
+      campaignId: "camp_1",
+      contactSegmentId: "paid",
+    });
+    expect(mockDb.campaign.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          contactBookId: null,
+          segmentBookId: "cb_1",
+          contactSegmentId: "paid",
+        }),
+      }),
+    );
+  });
+
+  it("rejects a segment outside the campaign's book", async () => {
+    mockDb.contactBook.findUnique.mockResolvedValue({ id: "cb_1" });
+    mockDb.contactSegment.findUnique.mockResolvedValue(null);
+    await expect(
+      createCaller(getContext()).updateCampaign({
+        campaignId: "camp_1",
+        contactSegmentId: "other",
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(mockDb.contactSegment.findUnique).toHaveBeenCalledWith({
+      where: { id: "other", contactBookId: "cb_1" },
+    });
+    expect(mockDb.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it.each(["SCHEDULED", "RUNNING", "PAUSED", "SENT"])(
+    "doesn't let a %s campaign switch to everyone",
+    async (status) => {
+      mockDb.campaign.findUnique.mockResolvedValue({
+        status,
+        contactBookId: "cb_1",
+        contactSegmentId: "paid",
+      });
+      await expect(
+        createCaller(getContext()).updateCampaign({
+          campaignId: "camp_1",
+          contactSegmentId: null,
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(mockDb.campaign.update).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects assigning a contact book from another team", async () => {
     mockDb.contactBook.findUnique.mockResolvedValue(null);
@@ -143,6 +205,7 @@ describe("campaignRouter.duplicateCampaign", () => {
       html: "<p>This week</p>",
       domainId: 2,
       contactBookId: "cb_1",
+      contactSegmentId: "paid",
     });
 
     mockDb.campaign.create.mockResolvedValue({
@@ -172,6 +235,7 @@ describe("campaignRouter.duplicateCampaign", () => {
         teamId: 10,
         domainId: 2,
         contactBookId: "cb_1",
+        contactSegmentId: "paid",
       },
     });
   });
@@ -205,7 +269,12 @@ describe("campaignRouter.updateCampaign and the Guard's review", () => {
     // Read as PAUSED when the request started; approved and sending by the
     // time the edit is written.
     mockDb.campaign.findUnique
-      .mockResolvedValueOnce({ id: "camp_1", teamId: 10, domainId: 2, status: "PAUSED" })
+      .mockResolvedValueOnce({
+        id: "camp_1",
+        teamId: 10,
+        domainId: 2,
+        status: "PAUSED",
+      })
       .mockResolvedValueOnce({ status: "SCHEDULED" });
 
     await createCaller(getContext()).updateCampaign({
@@ -226,7 +295,12 @@ describe("campaignRouter.updateCampaign and the Guard's review", () => {
   it("doesn't hold a campaign that isn't sending", async () => {
     mockReviewHoldFor.mockResolvedValue(until);
     mockDb.campaign.findUnique
-      .mockResolvedValueOnce({ id: "camp_1", teamId: 10, domainId: 2, status: "DRAFT" })
+      .mockResolvedValueOnce({
+        id: "camp_1",
+        teamId: 10,
+        domainId: 2,
+        status: "DRAFT",
+      })
       .mockResolvedValueOnce({ status: "DRAFT" });
 
     await createCaller(getContext()).updateCampaign({
