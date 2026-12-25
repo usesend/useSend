@@ -1,6 +1,11 @@
 import { Contact } from "@prisma/client";
 import { getContactPropertyValue } from "~/lib/contact-properties";
 
+type ContactValues = Pick<
+  Contact,
+  "email" | "firstName" | "lastName" | "properties"
+>;
+
 const CONTACT_VARIABLE_REGEX =
   /\{\{\s*(?:contact\.)?([a-zA-Z0-9_]+)(?:\s*,\s*fallback=([^}]+))?\s*\}\}/gi;
 
@@ -15,7 +20,7 @@ export function getContactReplacementValue({
   key,
   allowedVariables,
 }: {
-  contact: Contact;
+  contact: ContactValues;
   key: string;
   allowedVariables: string[];
 }) {
@@ -86,7 +91,7 @@ export function createCaseInsensitiveVariableValues(
 
 export function replaceContactVariables(
   value: string,
-  contact: Contact,
+  contact: ContactValues,
   allowedVariables: string[],
 ) {
   return value.replace(

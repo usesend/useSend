@@ -215,7 +215,7 @@ describe("campaignRouter.updateCampaign and the Guard's review", () => {
 
     expect(mockDb.$queryRaw).toHaveBeenCalled();
     expect(mockDb.campaign.update).toHaveBeenCalledWith({
-      where: { id: "camp_1" },
+      where: { id: "camp_1", teamId: 10 },
       data: expect.objectContaining({
         subject: "New subject",
         reviewHoldUntil: until,
