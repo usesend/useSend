@@ -1,6 +1,7 @@
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env } from "~/env";
+import { nanoid } from "~/server/nanoid";
 
 let S3: S3Client | null = null;
 export const DEFAULT_BUCKET = env.S3_COMPATIBLE_BUCKET || "unsend";
@@ -61,3 +62,13 @@ export const getDocumentUploadUrl = async (
 
   return url;
 };
+
+export async function getImageUploadUrl(
+  teamId: number,
+  { name, type }: { name: string; type: string },
+) {
+  const extension = name.split(".").pop();
+  const key = `${teamId}/${nanoid()}.${extension}`;
+  const uploadUrl = await getDocumentUploadUrl(key, type);
+  return { uploadUrl, imageUrl: `${env.S3_COMPATIBLE_PUBLIC_URL}/${key}` };
+}

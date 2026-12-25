@@ -1,4 +1,8 @@
-import { EmailRenderer } from "@usesend/email-editor/src/renderer";
+import {
+  campaignHasUnsubscribePlaceholder,
+  renderEmailContent,
+  replaceUnsubscribePlaceholders,
+} from "~/server/service/email-render-service";
 import { db } from "../db";
 import { createHash } from "crypto";
 import { createUnsubscribeUrl } from "~/server/utils/unsubscribe-link";
@@ -30,12 +34,10 @@ import {
 } from "./domain-service";
 import {
   BUILT_IN_CONTACT_VARIABLES,
-  createCaseInsensitiveVariableValues,
   getContactReplacementValue,
   replaceContactVariables,
 } from "../utils/contact-variable-replacement";
 import { updateContactSubscription } from "./contact-service";
-import { getCampaignUnsubscribeVariableValues } from "~/lib/constants/campaign";
 import {
   GUARD_ACTOR,
   GuardConflictError,
@@ -47,31 +49,6 @@ import {
   reviewHoldFor,
 } from "~/server/service/guard-service";
 import type { z } from "zod";
-
-const CAMPAIGN_UNSUB_PLACEHOLDER_TOKENS = [
-  "{{unsend_unsubscribe_url}}",
-  "{{usesend_unsubscribe_url}}",
-] as const;
-
-const CAMPAIGN_UNSUB_PLACEHOLDER_REGEXES =
-  CAMPAIGN_UNSUB_PLACEHOLDER_TOKENS.map((placeholder) => {
-    const inner = placeholder.replace(/[{}]/g, "").trim();
-    return new RegExp(`\\{\\{\\s*${inner}\\s*\\}}`, "i");
-  });
-
-function campaignHasUnsubscribePlaceholder(
-  ...sources: Array<string | null | undefined>
-) {
-  return CAMPAIGN_UNSUB_PLACEHOLDER_REGEXES.some((regex) =>
-    sources.some((source) => (source ? regex.test(source) : false)),
-  );
-}
-
-function replaceUnsubscribePlaceholders(html: string, url: string) {
-  return CAMPAIGN_UNSUB_PLACEHOLDER_REGEXES.reduce((acc, regex) => {
-    return acc.replace(new RegExp(regex.source, "gi"), url);
-  }, html);
-}
 
 function sanitizeAddressList(addresses?: string | string[]) {
   if (!addresses) {
@@ -90,9 +67,7 @@ async function prepareCampaignHtml(
 ): Promise<{ campaign: Campaign; html: string }> {
   if (campaign.content) {
     try {
-      const jsonContent = JSON.parse(campaign.content);
-      const renderer = new EmailRenderer(jsonContent);
-      const html = await renderer.render();
+      const html = await renderEmailContent(campaign.content);
 
       if (campaign.html !== html) {
         campaign = await db.campaign.update({
@@ -135,15 +110,7 @@ async function renderCampaignHtmlForContact({
 }) {
   if (campaign.content) {
     try {
-      const jsonContent = JSON.parse(campaign.content);
-      const renderer = new EmailRenderer(jsonContent);
-      const linkValues: Record<string, string> = {};
-
-      for (const token of CAMPAIGN_UNSUB_PLACEHOLDER_TOKENS) {
-        linkValues[token] = unsubscribeUrl;
-      }
-
-      const variableValues = createCaseInsensitiveVariableValues({
+      const variables = {
         email: contact.email,
         firstName: contact.firstName,
         lastName: contact.lastName,
@@ -163,14 +130,9 @@ async function renderCampaignHtmlForContact({
           },
           {} as Record<string, string | null | undefined>,
         ),
-        ...getCampaignUnsubscribeVariableValues(unsubscribeUrl),
-      });
+      };
 
-      return renderer.render({
-        shouldReplaceVariableValues: true,
-        variableValues,
-        linkValues,
-      });
+      return renderEmailContent(campaign.content, { variables, unsubscribeUrl });
     } catch (error) {
       logger.error(
         {

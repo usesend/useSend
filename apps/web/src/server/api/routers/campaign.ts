@@ -1,25 +1,17 @@
-import { CampaignStatus, Prisma } from "@prisma/client";
-import { TRPCError } from "@trpc/server";
-import { EmailRenderer } from "@usesend/email-editor/src/renderer";
+import { CampaignStatus } from "@prisma/client";
 import { z } from "zod";
-import { env } from "~/env";
 import {
   teamProcedure,
   createTRPCRouter,
   campaignProcedure,
   publicProcedure,
 } from "~/server/api/trpc";
-import { logger } from "~/server/logger/log";
-import { nanoid } from "~/server/nanoid";
+import * as drafts from "~/server/service/campaign-draft-service";
 import * as campaignService from "~/server/service/campaign-service";
-import { validateDomainFromEmail } from "~/server/service/domain-service";
-import {
-  getDocumentUploadUrl,
-  isStorageConfigured,
-} from "~/server/service/storage-service";
-import { reviewHoldFor } from "~/server/service/guard-service";
+import { getImageUploadUrl } from "~/server/service/storage-service";
 
 const statuses = Object.values(CampaignStatus) as [CampaignStatus];
+const byId = teamProcedure.input(z.object({ campaignId: z.string() }));
 
 export const campaignRouter = createTRPCRouter({
   getCampaigns: teamProcedure
@@ -30,65 +22,9 @@ export const campaignRouter = createTRPCRouter({
         search: z.string().optional().nullable(),
       }),
     )
-    .query(async ({ ctx: { db, team }, input }) => {
-      const page = input.page || 1;
-      const limit = 30;
-      const offset = (page - 1) * limit;
-
-      const whereConditions: Prisma.CampaignFindManyArgs["where"] = {
-        teamId: team.id,
-      };
-
-      if (input.status) {
-        whereConditions.status = input.status;
-      }
-
-      if (input.search) {
-        whereConditions.OR = [
-          {
-            name: {
-              contains: input.search,
-              mode: "insensitive",
-            },
-          },
-          {
-            subject: {
-              contains: input.search,
-              mode: "insensitive",
-            },
-          },
-        ];
-      }
-
-      const countP = db.campaign.count({ where: whereConditions });
-
-      const campaignsP = db.campaign.findMany({
-        where: whereConditions,
-        select: {
-          id: true,
-          name: true,
-          from: true,
-          subject: true,
-          createdAt: true,
-          updatedAt: true,
-          status: true,
-          scheduledAt: true,
-          total: true,
-          sent: true,
-          delivered: true,
-          unsubscribed: true,
-        },
-        orderBy: {
-          createdAt: "desc",
-        },
-        skip: offset,
-        take: limit,
-      });
-
-      const [campaigns, count] = await Promise.all([campaignsP, countP]);
-
-      return { campaigns, totalPage: Math.ceil(count / limit) };
-    }),
+    .query(({ ctx: { team }, input }) =>
+      drafts.getCampaigns(team.id, { ...input, page: input.page || 1 }),
+    ),
 
   createCampaign: teamProcedure
     .input(
@@ -98,21 +34,18 @@ export const campaignRouter = createTRPCRouter({
         subject: z.string(),
       }),
     )
-    .mutation(async ({ ctx: { db, team }, input }) => {
-      const domain = await validateDomainFromEmail(input.from, team.id);
+    .mutation(({ ctx: { team }, input }) =>
+      drafts.createCampaign(team.id, input),
+    ),
 
-      const campaign = await db.campaign.create({
-        data: {
-          ...input,
-          teamId: team.id,
-          domainId: domain.id,
-        },
-      });
-
-      return campaign;
-    }),
-
-  updateCampaign: campaignProcedure
+  updateCampaign: byId
+    .use(async ({ ctx, input, next }) => {
+      const updateCampaign = await drafts.prepareCampaignUpdate(
+        ctx.team.id,
+        input.campaignId,
+      );
+      return next({ ctx: { updateCampaign } });
+    })
     .input(
       z.object({
         name: z.string().optional(),
@@ -125,117 +58,15 @@ export const campaignRouter = createTRPCRouter({
         replyTo: z.string().array().optional(),
       }),
     )
-    .mutation(async ({ ctx: { db, team, campaign: campaignOld }, input }) => {
-      const { html: htmlInput, campaignId, ...data } = input;
-      if (data.contactBookId) {
-        const contactBook = await db.contactBook.findUnique({
-          where: { id: data.contactBookId, teamId: team.id },
-        });
-
-        if (!contactBook) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Contact book not found",
-          });
-        }
-      }
-      let domainId = campaignOld.domainId;
-      if (data.from) {
-        const domain = await validateDomainFromEmail(data.from, team.id);
-        domainId = domain.id;
-      }
-
-      let htmlToSave: string | undefined;
-
-      if (data.content) {
-        const jsonContent = data.content ? JSON.parse(data.content) : null;
-
-        const renderer = new EmailRenderer(jsonContent);
-        htmlToSave = await renderer.render();
-      } else if (typeof htmlInput === "string") {
-        htmlToSave = htmlInput;
-      }
-
-      const campaignUpdateData: Prisma.CampaignUpdateInput = {
-        ...data,
-        domainId,
-      };
-
-      if (htmlToSave !== undefined) {
-        campaignUpdateData.html = htmlToSave;
-      }
-
-      // Changing what a sending campaign says sends it back for the Guard's
-      // check (new teams only; never clears a hold that's still waiting).
-      const changesContent =
-        data.content !== undefined ||
-        htmlToSave !== undefined ||
-        data.subject !== undefined ||
-        data.from !== undefined ||
-        data.previewText !== undefined ||
-        data.replyTo !== undefined;
-      const reviewHoldUntil = changesContent
-        ? await reviewHoldFor(team.id)
-        : null;
-
-      if (!reviewHoldUntil) {
-        return db.campaign.update({
-          where: { id: campaignId },
-          data: campaignUpdateData,
-        });
-      }
-
-      // Under the Team row lock the Guard's approval takes, decide from the
-      // campaign's current state, so an approval can't slip in between.
-      return db.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${team.id} FOR UPDATE`;
-        const current = await tx.campaign.findUnique({
-          where: { id: campaignId },
-          select: { status: true },
-        });
-        const sending =
-          current?.status === "SCHEDULED" || current?.status === "RUNNING";
-        return tx.campaign.update({
-          where: { id: campaignId },
-          data: sending
-            ? { ...campaignUpdateData, reviewHoldUntil }
-            : campaignUpdateData,
-        });
-      });
-    }),
+    .mutation(({ ctx, input }) => ctx.updateCampaign(input)),
 
   deleteCampaign: campaignProcedure.mutation(async ({ ctx: { team }, input }) => {
     return await campaignService.deleteCampaign(input.campaignId, team.id);
   }),
 
-  getCampaign: campaignProcedure.query(async ({ ctx: { db, team }, input }) => {
-    const campaign = await db.campaign.findUnique({
-      where: { id: input.campaignId, teamId: team.id },
-    });
-
-    if (!campaign) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "Campaign not found",
-      });
-    }
-
-    const imageUploadSupported = isStorageConfigured();
-    const guardHold = await campaignService.guardHoldFor(campaign);
-
-    if (campaign?.contactBookId) {
-      const contactBook = await db.contactBook.findUnique({
-        where: { id: campaign.contactBookId, teamId: team.id },
-      });
-      return { ...campaign, contactBook, imageUploadSupported, guardHold };
-    }
-    return {
-      ...campaign,
-      contactBook: null,
-      imageUploadSupported,
-      guardHold,
-    };
-  }),
+  getCampaign: byId.query(({ ctx: { team }, input }) =>
+    drafts.getCampaign(team.id, input.campaignId),
+  ),
 
   latestEmails: campaignProcedure.query(
     async ({ ctx: { db, team, campaign } }) => {
@@ -272,27 +103,8 @@ export const campaignRouter = createTRPCRouter({
       await campaignService.subscribeContact(input.id, input.hash);
     }),
 
-  duplicateCampaign: campaignProcedure.mutation(
-    async ({ ctx: { db, team, campaign } }) => {
-      const newCampaign = await db.campaign.create({
-        data: {
-          name: `${campaign.name} (Copy)`,
-          from: campaign.from,
-          replyTo: campaign.replyTo,
-          cc: campaign.cc,
-          bcc: campaign.bcc,
-          subject: campaign.subject,
-          previewText: campaign.previewText,
-          content: campaign.content,
-          html: campaign.html,
-          teamId: team.id,
-          domainId: campaign.domainId,
-          contactBookId: campaign.contactBookId,
-        },
-      });
-
-      return newCampaign;
-    },
+  duplicateCampaign: byId.mutation(({ ctx: { team }, input }) =>
+    drafts.duplicateCampaign(team.id, input.campaignId),
   ),
 
   scheduleCampaign: campaignProcedure
@@ -330,23 +142,6 @@ export const campaignRouter = createTRPCRouter({
   }),
 
   generateImagePresignedUrl: campaignProcedure
-    .input(
-      z.object({
-        name: z.string(),
-        type: z.string(),
-      }),
-    )
-    .mutation(async ({ ctx: { team }, input }) => {
-      const extension = input.name.split(".").pop();
-      const randomName = `${nanoid()}.${extension}`;
-
-      const url = await getDocumentUploadUrl(
-        `${team.id}/${randomName}`,
-        input.type,
-      );
-
-      const imageUrl = `${env.S3_COMPATIBLE_PUBLIC_URL}/${team.id}/${randomName}`;
-
-      return { uploadUrl: url, imageUrl };
-    }),
+    .input(z.object({ name: z.string(), type: z.string() }))
+    .mutation(({ ctx: { team }, input }) => getImageUploadUrl(team.id, input)),
 });
