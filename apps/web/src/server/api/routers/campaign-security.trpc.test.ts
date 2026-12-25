@@ -13,6 +13,10 @@ const { mockDb, mockValidateDomainFromEmail, mockReviewHoldFor } = vi.hoisted(()
       update: vi.fn(),
       create: vi.fn(),
     },
+    template: {
+      findUnique: vi.fn(),
+      update: vi.fn(),
+    },
     contactBook: {
       findUnique: vi.fn(),
     },
@@ -39,6 +43,7 @@ vi.mock("~/server/service/domain-service", () => ({
 
 import { createCallerFactory } from "~/server/api/trpc";
 import { campaignRouter } from "~/server/api/routers/campaign";
+import { templateRouter } from "~/server/api/routers/template";
 
 const createCaller = createCallerFactory(campaignRouter);
 
@@ -57,6 +62,43 @@ function getContext() {
     },
   } as any;
 }
+
+describe("update authorization before payload validation", () => {
+  beforeEach(() => {
+    mockDb.teamUser.findFirst.mockResolvedValue({
+      teamId: 10,
+      userId: 1,
+      role: "ADMIN",
+      team: { id: 10, name: "Acme" },
+    });
+  });
+
+  it("returns campaign not found even with an invalid subject", async () => {
+    mockDb.campaign.findUnique.mockResolvedValue(null);
+    const caller = createCaller(getContext());
+    await expect(
+      caller.updateCampaign({
+        campaignId: "other-team",
+        // @ts-expect-error Simulate an invalid request from a client.
+        subject: null,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND", message: "Campaign not found" });
+    expect(mockDb.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it("returns template not found even with an invalid subject", async () => {
+    mockDb.template.findUnique.mockResolvedValue(null);
+    const caller = createCallerFactory(templateRouter)(getContext());
+    await expect(
+      caller.updateTemplate({
+        templateId: "other-team",
+        // @ts-expect-error Simulate an invalid request from a client.
+        subject: null,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND", message: "Template not found" });
+    expect(mockDb.template.update).not.toHaveBeenCalled();
+  });
+});
 
 describe("campaignRouter.updateCampaign authorization", () => {
   beforeEach(() => {
@@ -204,9 +246,9 @@ describe("campaignRouter.updateCampaign and the Guard's review", () => {
     mockReviewHoldFor.mockResolvedValue(until);
     // Read as PAUSED when the request started; approved and sending by the
     // time the edit is written.
-    mockDb.campaign.findUnique
-      .mockResolvedValueOnce({ id: "camp_1", teamId: 10, domainId: 2, status: "PAUSED" })
-      .mockResolvedValueOnce({ status: "SCHEDULED" });
+    mockDb.$queryRaw.mockImplementationOnce(async () => {
+      mockDb.campaign.findUnique.mockResolvedValue({ status: "SCHEDULED" });
+    });
 
     await createCaller(getContext()).updateCampaign({
       campaignId: "camp_1",
@@ -225,9 +267,12 @@ describe("campaignRouter.updateCampaign and the Guard's review", () => {
 
   it("doesn't hold a campaign that isn't sending", async () => {
     mockReviewHoldFor.mockResolvedValue(until);
-    mockDb.campaign.findUnique
-      .mockResolvedValueOnce({ id: "camp_1", teamId: 10, domainId: 2, status: "DRAFT" })
-      .mockResolvedValueOnce({ status: "DRAFT" });
+    mockDb.campaign.findUnique.mockResolvedValue({
+      id: "camp_1",
+      teamId: 10,
+      domainId: 2,
+      status: "DRAFT",
+    });
 
     await createCaller(getContext()).updateCampaign({
       campaignId: "camp_1",

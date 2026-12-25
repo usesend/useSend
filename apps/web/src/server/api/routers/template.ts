@@ -22,7 +22,7 @@ export const templateRouter = createTRPCRouter({
       templateService.createTemplate(team.id, input),
     ),
 
-  updateTemplate: byId
+  updateTemplate: templateProcedure
     .input(
       z.object({
         name: z.string().optional(),

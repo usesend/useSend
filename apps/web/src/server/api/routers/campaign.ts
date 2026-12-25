@@ -38,7 +38,7 @@ export const campaignRouter = createTRPCRouter({
       drafts.createCampaign(team.id, input),
     ),
 
-  updateCampaign: byId
+  updateCampaign: campaignProcedure
     .input(
       z.object({
         name: z.string().optional(),
