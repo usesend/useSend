@@ -61,10 +61,13 @@ export async function prepareTemplateUpdate(
 ) {
   await requireTemplate(teamId, templateId);
   return async ({ name, subject, content }: TemplateChanges) => {
-    const html = content ? await renderEmailContent(content) : null;
+    const body =
+      content === undefined
+        ? {}
+        : { content, html: content ? await renderEmailContent(content) : null };
     return db.template.update({
       where: { id: templateId, teamId },
-      data: { name, subject, content, html },
+      data: { name, subject, ...body },
     });
   };
 }
@@ -89,6 +92,7 @@ export async function duplicateTemplate(teamId: number, templateId: string) {
       name: `${template.name} (Copy)`,
       subject: template.subject,
       content: template.content,
+      html: template.html,
       teamId,
     },
   });

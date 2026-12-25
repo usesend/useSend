@@ -43,7 +43,10 @@ import {
 } from "@usesend/ui/src/accordion";
 import ScheduleCampaign from "../../schedule-campaign";
 import { useRouter } from "next/navigation";
-import { getCampaignEditorVariables } from "~/lib/constants/campaign";
+import {
+  canScheduleCampaign,
+  getCampaignEditorVariables,
+} from "~/lib/constants/campaign";
 
 const sendSchema = z.object({
   confirmation: z.string(),
@@ -220,12 +223,14 @@ function CampaignEditor({
                 : `${formatDistanceToNow(campaign.updatedAt)} ago`}
             </div>
 
-            <ScheduleCampaign
-              campaign={campaign}
-              onScheduled={() => {
-                router.push(`/campaigns/${campaign.id}`);
-              }}
-            />
+            {canScheduleCampaign(campaign.status) && (
+              <ScheduleCampaign
+                campaign={campaign}
+                onScheduled={() => {
+                  router.push(`/campaigns/${campaign.id}`);
+                }}
+              />
+            )}
           </div>
         </div>
 

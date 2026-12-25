@@ -8,6 +8,7 @@ import { createHash } from "crypto";
 import { createUnsubscribeUrl } from "~/server/utils/unsubscribe-link";
 import { isIP } from "node:net";
 import { env } from "~/env";
+import { canScheduleCampaign } from "~/lib/constants/campaign";
 import {
   Campaign,
   Contact,
@@ -62,21 +63,10 @@ function sanitizeAddressList(addresses?: string | string[]) {
     .filter((address) => address.length > 0);
 }
 
-async function prepareCampaignHtml(
-  campaign: Campaign,
-): Promise<{ campaign: Campaign; html: string }> {
+async function prepareCampaignHtml(campaign: Campaign) {
   if (campaign.content) {
     try {
-      const html = await renderEmailContent(campaign.content);
-
-      if (campaign.html !== html) {
-        campaign = await db.campaign.update({
-          where: { id: campaign.id },
-          data: { html },
-        });
-      }
-
-      return { campaign, html };
+      return await renderEmailContent(campaign.content);
     } catch (error) {
       logger.error(
         {
@@ -91,7 +81,7 @@ async function prepareCampaignHtml(
   }
 
   if (campaign.html) {
-    return { campaign, html: campaign.html };
+    return campaign.html;
   }
 
   throw new Error("No content added for campaign");
@@ -327,8 +317,46 @@ export async function getCampaignForTeam({
   return campaign;
 }
 
+function assertCanSchedule(campaign: Campaign) {
+  if (!canScheduleCampaign(campaign.status)) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message:
+        campaign.status === "SENT"
+          ? "This campaign has already been sent. Duplicate it to send again."
+          : "This campaign is already running. Pause it before rescheduling.",
+    });
+  }
+}
+
+// A worker can start or finish a campaign without taking the team lock.
+// Save rendered HTML and the schedule only if we still have the same revision.
+async function saveSchedule(
+  tx: Prisma.TransactionClient,
+  campaign: Campaign,
+  html: string,
+  data: Prisma.CampaignUpdateManyMutationInput,
+) {
+  const { id, teamId, status, updatedAt } = campaign;
+  const { count } = await tx.campaign.updateMany({
+    where: { id, teamId, status, updatedAt },
+    data: {
+      ...data,
+      status: "SCHEDULED",
+      ...(campaign.html !== html ? { html } : {}),
+      ...(status === "DRAFT" ? { lastCursor: null } : {}),
+    },
+  });
+  if (!count) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "Campaign changed while scheduling. Refresh and try again.",
+    });
+  }
+}
+
 export async function sendCampaign(id: string) {
-  let campaign = await db.campaign.findUnique({
+  const campaign = await db.campaign.findUnique({
     where: { id },
   });
 
@@ -336,9 +364,8 @@ export async function sendCampaign(id: string) {
     throw new Error("Campaign not found");
   }
 
-  const prepared = await prepareCampaignHtml(campaign);
-  campaign = prepared.campaign;
-  const html = prepared.html;
+  assertCanSchedule(campaign);
+  const html = await prepareCampaignHtml(campaign);
 
   if (!campaign.contactBookId) {
     throw new Error("No contact book found for campaign");
@@ -362,21 +389,14 @@ export async function sendCampaign(id: string) {
     where: { contactBookId: campaign.contactBookId, subscribed: true },
   });
 
-  // Mark as scheduled (or keep running if already running), set totals and scheduledAt if not set
   const reviewHoldUntil = await reviewHoldFor(campaign.teamId);
   const scheduledAt = campaign.scheduledAt ?? new Date();
-  const lastCursor = campaign.lastCursor ?? null;
   await db.$transaction(async (tx) => {
     await lockTeamAndCheckNotStopped(tx, campaign.teamId, id);
-    await tx.campaign.update({
-      where: { id },
-      data: {
-        status: "SCHEDULED",
-        total,
-        scheduledAt,
-        lastCursor,
-        reviewHoldUntil,
-      },
+    await saveSchedule(tx, campaign, html, {
+      total,
+      scheduledAt,
+      reviewHoldUntil,
     });
   });
 
@@ -403,7 +423,7 @@ export async function scheduleCampaign({
   scheduledAt?: Date | string;
   batchSize?: number;
 }) {
-  let campaign = await db.campaign.findUnique({
+  const campaign = await db.campaign.findUnique({
     where: { id: campaignId, teamId },
   });
   if (!campaign) {
@@ -413,11 +433,10 @@ export async function scheduleCampaign({
     });
   }
 
+  assertCanSchedule(campaign);
   let html: string;
   try {
-    const prepared = await prepareCampaignHtml(campaign);
-    campaign = prepared.campaign;
-    html = prepared.html;
+    html = await prepareCampaignHtml(campaign);
   } catch (err) {
     throw new UnsendApiError({
       code: "BAD_REQUEST",
@@ -468,23 +487,15 @@ export async function scheduleCampaign({
       : new Date(scheduledAtInput)
     : new Date();
 
-  const shouldResetCursor =
-    campaign.status === "DRAFT" || campaign.status === "SENT";
-
   // New teams' campaigns wait for the Guard's check (sends anyway later).
   const reviewHoldUntil = await reviewHoldFor(teamId);
   await db.$transaction(async (tx) => {
     await lockTeamAndCheckNotStopped(tx, teamId, campaignId);
-    await tx.campaign.update({
-      where: { id: campaignId },
-      data: {
-        status: "SCHEDULED",
-        scheduledAt,
-        total,
-        ...(batchSize ? { batchSize } : {}),
-        ...(shouldResetCursor ? { lastCursor: null } : {}),
-        reviewHoldUntil,
-      },
+    await saveSchedule(tx, campaign, html, {
+      scheduledAt,
+      total,
+      ...(batchSize ? { batchSize } : {}),
+      reviewHoldUntil,
     });
   });
 
@@ -515,10 +526,20 @@ export async function pauseCampaign({
     });
   }
 
-  await db.campaign.update({
-    where: { id: campaignId },
+  const { count } = await db.campaign.updateMany({
+    where: {
+      id: campaignId,
+      teamId,
+      status: { in: ["SCHEDULED", "RUNNING", "PAUSED"] },
+    },
     data: { status: "PAUSED" },
   });
+  if (!count) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "Only scheduled or running campaigns can be paused.",
+    });
+  }
 
   return { ok: true };
 }
@@ -543,7 +564,7 @@ async function lockTeamAndCheckNotStopped(
 ) {
   await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${teamId} FOR UPDATE`;
   const current = await tx.campaign.findUnique({
-    where: { id: campaignId },
+    where: { id: campaignId, teamId },
     select: { guardStoppedAt: true },
   });
   if (current?.guardStoppedAt) throw campaignUnderReviewError();
@@ -583,6 +604,13 @@ export async function resumeCampaign({
     });
   }
 
+  if (campaign.status !== "PAUSED") {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "Only paused campaigns can be resumed.",
+    });
+  }
+
   await assertTeamCanSend(db, teamId);
 
   if (campaign.guardStoppedAt) throw campaignUnderReviewError();
@@ -603,10 +631,16 @@ export async function resumeCampaign({
   await db.$transaction(async (tx) => {
     await lockTeamAndCheckNotStopped(tx, teamId, campaignId);
     await assertTeamCanSend(tx, teamId);
-    await tx.campaign.update({
-      where: { id: campaignId },
+    const { count } = await tx.campaign.updateMany({
+      where: { id: campaignId, teamId, status: "PAUSED" },
       data: { status, reviewHoldUntil },
     });
+    if (!count) {
+      throw new UnsendApiError({
+        code: "BAD_REQUEST",
+        message: "Only paused campaigns can be resumed.",
+      });
+    }
   });
 
   return { ok: true };
@@ -652,13 +686,13 @@ export async function guardReviewCampaign(
     const stopped = await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${teamId} FOR UPDATE`;
       const fromScheduled = await tx.campaign.updateMany({
-        where: { id: campaignId, status: "SCHEDULED" },
+        where: { id: campaignId, teamId, status: "SCHEDULED" },
         data: stopData,
       });
       let count = fromScheduled.count;
       if (count === 0) {
         const fromRunning = await tx.campaign.updateMany({
-          where: { id: campaignId, status: "RUNNING" },
+          where: { id: campaignId, teamId, status: "RUNNING" },
           data: stopData,
         });
         count = fromRunning.count;
@@ -764,7 +798,7 @@ export async function guardReviewCampaign(
 
     // Only if nothing changed since the read above (an edit sets a new hold).
     const { count } = await tx.campaign.updateMany({
-      where: { id: campaignId, updatedAt: current.updatedAt },
+      where: { id: campaignId, teamId, updatedAt: current.updatedAt },
       data: current.guardStoppedAt
         ? { status: "SCHEDULED", guardStoppedAt: null, reviewHoldUntil: null }
         : { reviewHoldUntil: null },
@@ -900,7 +934,7 @@ export async function adminReleaseCampaign(campaignId: string, actor: string) {
       );
     }
     const { count } = await tx.campaign.updateMany({
-      where: { id: campaignId, guardStoppedAt: { not: null } },
+      where: { id: campaignId, teamId, guardStoppedAt: { not: null } },
       data: { status: "SCHEDULED", guardStoppedAt: null, reviewHoldUntil: null },
     });
     if (count === 0) throw new GuardConflictError("This campaign isn't on hold");
@@ -1097,7 +1131,7 @@ export async function deleteCampaign(id: string, teamId: number) {
     });
 
     const campaign = await tx.campaign.delete({
-      where: { id },
+      where: { id, teamId },
     });
 
     return campaign;
@@ -1429,7 +1463,7 @@ export async function updateCampaignAnalytics(
   }
 
   await db.campaign.update({
-    where: { id: campaignId },
+    where: { id: campaignId, teamId: campaign.teamId },
     data: updateData,
   });
 }
@@ -1472,8 +1506,10 @@ export class CampaignBatchService {
       if (!campaign) return;
       if (!campaign.contactBookId) return;
 
-      // Skip paused campaigns, and ones the Guard stopped
-      if (campaign.status === "PAUSED" || campaign.guardStoppedAt) return;
+      // A queued batch may outlive the campaign's sending state.
+      if (campaign.status !== "SCHEDULED" && campaign.status !== "RUNNING")
+        return;
+      if (campaign.guardStoppedAt) return;
 
       // A new team's campaign waits for the Guard's check, for a few minutes
       // at most; the scheduler queues it again on its next tick.
@@ -1490,7 +1526,9 @@ export class CampaignBatchService {
         const { count } = await db.campaign.updateMany({
           where: {
             id: campaignId,
+            teamId: campaign.teamId,
             status: "SCHEDULED",
+            scheduledAt: campaign.scheduledAt,
             guardStoppedAt: null,
             OR: [{ reviewHoldUntil: null }, { reviewHoldUntil: { lte: now } }],
           },
@@ -1545,7 +1583,7 @@ export class CampaignBatchService {
       if (contacts.length === 0) {
         // No more contacts -> mark SENT
         await db.campaign.update({
-          where: { id: campaignId },
+          where: { id: campaignId, teamId: campaign.teamId },
           data: { status: "SENT" },
         });
         return;
@@ -1630,7 +1668,7 @@ export class CampaignBatchService {
       // Advance cursor and timestamp
       const newCursor = contacts[contacts.length - 1]?.id;
       await db.campaign.update({
-        where: { id: campaignId },
+        where: { id: campaignId, teamId: campaign.teamId },
         data: { lastCursor: newCursor, lastSentAt: new Date() },
       });
     }),
@@ -1749,6 +1787,7 @@ export class CampaignBatchService {
       const paused = await db.campaign.updateMany({
         where: {
           id: campaignId,
+          teamId,
           status: { in: ["SCHEDULED", "RUNNING"] },
           updatedAt: seenUpdatedAt,
         },

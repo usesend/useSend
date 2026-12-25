@@ -40,6 +40,7 @@ const draft = {
   from: "news@example.com",
   subject: "News",
   contactBookId: "book",
+  content: '{"type":"doc"}',
   html: "<p>Previous</p>",
   status: "SENT",
   sent: 50,
@@ -141,12 +142,22 @@ describe("campaign drafts", () => {
     });
   });
 
-  it("saves raw HTML unchanged when there is no editor content in the update", async () => {
-    await updateCampaign(1, { campaignId: draft.id, html: "" });
-    expect(db.campaign.update).toHaveBeenCalledWith({
-      where: { id: draft.id, teamId: 1 },
-      data: expect.objectContaining({ html: "" }),
-    });
+  it.each(["<p>Latest</p>", ""])(
+    "replaces the previous editor content on an HTML-only save (%j)",
+    async (html) => {
+      await updateCampaign(1, { campaignId: draft.id, html });
+      expect(db.campaign.update).toHaveBeenCalledWith({
+        where: { id: draft.id, teamId: 1 },
+        data: expect.objectContaining({ html, content: null }),
+      });
+    },
+  );
+
+  it("leaves both body fields alone on a rename", async () => {
+    await updateCampaign(1, { campaignId: draft.id, name: "Renamed" });
+    const { data } = db.campaign.update.mock.calls[0]![0];
+    expect(data.content).toBeUndefined();
+    expect(data.html).toBeUndefined();
   });
 
   it("copies the draft fields without sending state", async () => {

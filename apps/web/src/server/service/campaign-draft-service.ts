@@ -151,7 +151,8 @@ async function saveCampaignChanges(
     from,
     subject,
     previewText,
-    content,
+    // Sending renders editor content first, so raw HTML replaces that source.
+    content: content ?? (input.html !== undefined ? null : undefined),
     html,
     contactBookId,
     replyTo,
