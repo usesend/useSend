@@ -339,7 +339,7 @@ async function saveSchedule(
   data: Prisma.CampaignUpdateManyMutationInput,
 ) {
   const { id, teamId, status, updatedAt } = campaign;
-  await assertTeamCanSend(tx, teamId);
+  if (status === "PAUSED") await assertTeamCanSend(tx, teamId);
   const { count } = await tx.campaign.updateMany({
     where: { id, teamId, status, updatedAt },
     data: {
@@ -1479,16 +1479,41 @@ type CampaignBatchJob = TeamJob<{ campaignId: string }>;
 
 const CAMPAIGN_STATUS_CHECK_INTERVAL = 25;
 
-async function isCampaignRunning(id: string, teamId: number) {
+async function canContinueBatch(campaign: Campaign) {
+  const { id, teamId } = campaign;
   const current = await db.campaign.findUnique({
     where: { id, teamId },
-    select: { status: true, guardStoppedAt: true, reviewHoldUntil: true },
+    select: {
+      status: true,
+      guardStoppedAt: true,
+      reviewHoldUntil: true,
+      updatedAt: true,
+    },
   });
-  return (
-    current?.status === "RUNNING" &&
-    !current.guardStoppedAt &&
-    !isReviewHeld(current)
-  );
+  if (
+    current?.status !== "RUNNING" ||
+    current.guardStoppedAt ||
+    isReviewHeld(current)
+  ) {
+    return false;
+  }
+  // Analytics and the transition to RUNNING also change updatedAt. Only
+  // re-read the message when necessary, and continue if it still matches.
+  if (current.updatedAt.getTime() === campaign.updatedAt.getTime()) return true;
+  const latest = await db.campaign.findUnique({
+    where: { id, teamId, updatedAt: current.updatedAt },
+  });
+  if (
+    !latest ||
+    latest.contactBookId !== campaign.contactBookId ||
+    latest.lastCursor !== campaign.lastCursor ||
+    latest.scheduledAt?.getTime() !== campaign.scheduledAt?.getTime() ||
+    campaignContentHash(latest) !== campaignContentHash(campaign)
+  ) {
+    return false;
+  }
+  campaign.updatedAt = current.updatedAt;
+  return true;
 }
 
 // A failed batch is retried by the scheduler after a short wait, so a batch
@@ -1536,27 +1561,29 @@ export class CampaignBatchService {
       if (campaign.scheduledAt && campaign.scheduledAt.getTime() > Date.now())
         return;
 
+      const progress = {
+        id: campaignId,
+        teamId: campaign.teamId,
+        contactBookId: campaign.contactBookId,
+        lastCursor: campaign.lastCursor,
+      };
+
       // First touch moves SCHEDULED -> RUNNING, only if nothing paused or
       // stopped it since it was read above.
       if (campaign.status === "SCHEDULED") {
         const now = new Date();
         const { count } = await db.campaign.updateMany({
           where: {
-            id: campaignId,
-            teamId: campaign.teamId,
+            ...progress,
             status: "SCHEDULED",
+            updatedAt: campaign.updatedAt,
             scheduledAt: campaign.scheduledAt,
             guardStoppedAt: null,
             OR: [{ reviewHoldUntil: null }, { reviewHoldUntil: { lte: now } }],
           },
           data: { status: "RUNNING" },
         });
-        if (
-          count === 0 &&
-          !(await isCampaignRunning(campaignId, campaign.teamId))
-        ) {
-          return;
-        }
+        if (count === 0 && !(await canContinueBatch(campaign))) return;
       }
 
       const contacts = await getCampaignBatchContacts(
@@ -1566,7 +1593,7 @@ export class CampaignBatchService {
       );
       if (contacts.length === 0) {
         await db.campaign.updateMany({
-          where: { id: campaignId, teamId: campaign.teamId, status: "RUNNING" },
+          where: { ...progress, status: "RUNNING" },
           data: { status: "SENT" },
         });
         return;
@@ -1605,7 +1632,7 @@ export class CampaignBatchService {
         if (
           index > 0 &&
           index % CAMPAIGN_STATUS_CHECK_INTERVAL === 0 &&
-          !(await isCampaignRunning(campaignId, campaign.teamId))
+          !(await canContinueBatch(campaign))
         ) {
           break;
         }
@@ -1669,8 +1696,8 @@ export class CampaignBatchService {
       }
 
       // Advance cursor and timestamp
-      await db.campaign.update({
-        where: { id: campaignId, teamId: campaign.teamId },
+      await db.campaign.updateMany({
+        where: progress,
         data: { lastCursor, lastSentAt: new Date() },
       });
     }),

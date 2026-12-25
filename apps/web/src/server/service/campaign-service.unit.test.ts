@@ -151,8 +151,11 @@ vi.mock("~/server/service/guard-service", () => ({
   reviewBody: {},
   reviewHoldFor: mockReviewHoldFor,
   assertGuardMayAct: mockAssertGuardMayAct,
-  campaignContentHash: (c: { subject: string; html: string | null }) =>
-    `${c.subject}|${c.html}`,
+  campaignContentHash: (c: {
+    subject: string;
+    html: string | null;
+    content?: string | null;
+  }) => `${c.subject}|${c.html}|${c.content ?? ""}`,
   isReviewHeld: (campaign: { reviewHoldUntil?: Date | null }) =>
     Boolean(
       campaign.reviewHoldUntil &&
@@ -495,6 +498,9 @@ describe("scheduleCampaign", () => {
         updatedAt,
       });
       expect(data).toMatchObject({ status: "SCHEDULED", scheduledAt });
+      expect(mockTx.team.findUnique).toHaveBeenCalledTimes(
+        status === "PAUSED" ? 1 : 0,
+      );
       if (status === "DRAFT") expect(data.lastCursor).toBeNull();
       else expect(data).not.toHaveProperty("lastCursor");
     },
@@ -818,7 +824,7 @@ describe("guardReviewCampaign", () => {
     previewText: null,
     html: "<p>Launch</p>",
   };
-  const hash = "Launch|<p>Launch</p>";
+  const hash = "Launch|<p>Launch</p>|";
 
   function campaign(overrides: Record<string, unknown> = {}) {
     return {
@@ -1160,6 +1166,13 @@ describe("adminReleaseCampaign", () => {
 });
 
 describe("campaign batch worker, re-running a batch that failed part-way", () => {
+  const progress = {
+    id: "campaign_1",
+    teamId: 7,
+    contactBookId: "book_1",
+    lastCursor: null,
+  };
+  const updatedAt = new Date("2026-12-01T00:00:00Z");
   const contacts = ["contact_1", "contact_2", "contact_3"].map((id) => ({
     id,
     email: `${id}@example.com`,
@@ -1173,14 +1186,12 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
   beforeEach(() => {
     vi.clearAllMocks();
     mockDb.campaign.findUnique.mockResolvedValue({
-      id: "campaign_1",
-      teamId: 7,
-      contactBookId: "book_1",
+      ...progress,
+      updatedAt,
       domainId: 3,
       status: "RUNNING",
       scheduledAt: null,
       batchSize: 500,
-      lastCursor: null,
       content: null,
       html: "<p>Hello</p>",
       from: "news@example.com",
@@ -1240,15 +1251,25 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
       take: 500,
     });
     expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
-      where: { id: "campaign_1", teamId: 7, status: "RUNNING" },
+      where: { ...progress, lastCursor: "contact_2", status: "RUNNING" },
       data: { status: "SENT" },
     });
     expect(mockDb.campaign.update).not.toHaveBeenCalled();
   });
 
-  it.each(["PAUSED", "SCHEDULED", "RUNNING"])(
-    "checks for %s between chunks and saves only processed contacts",
-    async (status) => {
+  it.each([
+    { change: { status: "PAUSED" }, continues: false },
+    { change: { status: "SCHEDULED" }, continues: false },
+    { change: { subject: "Edited" }, continues: false },
+    { change: { html: "<p>Edited</p>" }, continues: false },
+    { change: { content: '{"type":"doc"}' }, continues: false },
+    { change: { contactBookId: "book_2" }, continues: false },
+    { change: { scheduledAt: new Date() }, continues: false },
+    { change: { sent: 10 }, continues: true },
+    { change: {}, continues: true },
+  ])(
+    "checks for changes between chunks and saves only processed contacts: %j",
+    async ({ change, continues }) => {
       const batch = Array.from({ length: 30 }, (_, index) => ({
         ...contacts[0],
         id: `contact_${index + 10}`,
@@ -1258,22 +1279,24 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
       mockDb.campaignEmail.findMany.mockResolvedValue([
         { contactId: "contact_34" },
       ]);
+      const original = await mockDb.campaign.findUnique();
       mockQueueEmail.mockImplementationOnce(async () => {
         mockDb.campaign.findUnique.mockResolvedValue({
-          status,
-          guardStoppedAt: null,
-          reviewHoldUntil: null,
+          ...original,
+          ...change,
+          updatedAt: Object.keys(change).length
+            ? new Date(updatedAt.getTime() + 1)
+            : updatedAt,
         });
       });
       await capturedBatchHandler.handler({
         data: { campaignId: "campaign_1", teamId: 7 },
       });
-      const running = status === "RUNNING";
-      expect(mockQueueEmail).toHaveBeenCalledTimes(running ? 29 : 24);
-      expect(mockDb.campaign.update).toHaveBeenCalledWith({
-        where: { id: "campaign_1", teamId: 7 },
+      expect(mockQueueEmail).toHaveBeenCalledTimes(continues ? 29 : 24);
+      expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
+        where: progress,
         data: {
-          lastCursor: running ? "contact_39" : "contact_34",
+          lastCursor: continues ? "contact_39" : "contact_34",
           lastSentAt: expect.any(Date),
         },
       });
@@ -1309,9 +1332,9 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
 
     expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
       where: {
-        id: "campaign_1",
-        teamId: 7,
+        ...progress,
         status: "SCHEDULED",
+        updatedAt,
         scheduledAt: null,
         guardStoppedAt: null,
         OR: [{ reviewHoldUntil: null }, { reviewHoldUntil: { lte: expect.any(Date) } }],
@@ -1384,8 +1407,8 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
       "email_contact_2",
       "email_contact_3",
     ]);
-    expect(mockDb.campaign.update).toHaveBeenCalledWith({
-      where: { id: "campaign_1", teamId: 7 },
+    expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
+      where: progress,
       data: { lastCursor: "contact_3", lastSentAt: expect.any(Date) },
     });
   });
@@ -1403,9 +1426,9 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
       return {};
     });
     // The first run fails at the very end, when saving its progress.
-    mockDb.campaign.update
+    mockDb.campaign.updateMany
       .mockRejectedValueOnce(new Error("connection reset"))
-      .mockResolvedValue({});
+      .mockResolvedValue({ count: 1 });
 
     const job = { data: { campaignId: "campaign_1", teamId: 7 } };
     await expect(capturedBatchHandler.handler(job)).rejects.toThrow(
@@ -1418,8 +1441,8 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
 
     expect(mockQueueEmail).toHaveBeenCalledTimes(3);
     expect(mockDb.email.create).toHaveBeenCalledTimes(3);
-    expect(mockDb.campaign.update).toHaveBeenLastCalledWith({
-      where: { id: "campaign_1", teamId: 7 },
+    expect(mockDb.campaign.updateMany).toHaveBeenLastCalledWith({
+      where: progress,
       data: { lastCursor: "contact_3", lastSentAt: expect.any(Date) },
     });
   });
