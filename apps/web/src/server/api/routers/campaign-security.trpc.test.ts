@@ -98,6 +98,18 @@ describe("update authorization before payload validation", () => {
     ).rejects.toMatchObject({ code: "NOT_FOUND", message: "Template not found" });
     expect(mockDb.template.update).not.toHaveBeenCalled();
   });
+
+  it("uses one ownership lookup for a template save", async () => {
+    mockDb.template.findUnique.mockResolvedValue({ id: "tpl", teamId: 10 });
+    const caller = createCallerFactory(templateRouter)(getContext());
+    await caller.updateTemplate({ templateId: "tpl", subject: "Hello" });
+
+    expect(mockDb.template.findUnique).toHaveBeenCalledTimes(1);
+    expect(mockDb.template.update).toHaveBeenCalledWith({
+      where: { id: "tpl", teamId: 10 },
+      data: expect.objectContaining({ subject: "Hello" }),
+    });
+  });
 });
 
 describe("campaignRouter.updateCampaign authorization", () => {
@@ -293,6 +305,7 @@ describe("campaignRouter.updateCampaign and the Guard's review", () => {
     });
 
     expect(mockDb.$transaction).not.toHaveBeenCalled();
+    expect(mockDb.campaign.findUnique).toHaveBeenCalledTimes(1);
     expect(mockDb.campaign.update).toHaveBeenCalledTimes(1);
   });
 });

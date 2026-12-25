@@ -38,7 +38,14 @@ export const campaignRouter = createTRPCRouter({
       drafts.createCampaign(team.id, input),
     ),
 
-  updateCampaign: campaignProcedure
+  updateCampaign: byId
+    .use(async ({ ctx, input, next }) => {
+      const updateCampaign = await drafts.prepareCampaignUpdate(
+        ctx.team.id,
+        input.campaignId,
+      );
+      return next({ ctx: { updateCampaign } });
+    })
     .input(
       z.object({
         name: z.string().optional(),
@@ -51,9 +58,7 @@ export const campaignRouter = createTRPCRouter({
         replyTo: z.string().array().optional(),
       }),
     )
-    .mutation(({ ctx: { team }, input }) =>
-      drafts.updateCampaign(team.id, input),
-    ),
+    .mutation(({ ctx, input }) => ctx.updateCampaign(input)),
 
   deleteCampaign: campaignProcedure.mutation(async ({ ctx: { team }, input }) => {
     return await campaignService.deleteCampaign(input.campaignId, team.id);

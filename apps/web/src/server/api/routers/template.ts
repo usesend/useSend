@@ -22,7 +22,14 @@ export const templateRouter = createTRPCRouter({
       templateService.createTemplate(team.id, input),
     ),
 
-  updateTemplate: templateProcedure
+  updateTemplate: byId
+    .use(async ({ ctx, input, next }) => {
+      const updateTemplate = await templateService.prepareTemplateUpdate(
+        ctx.team.id,
+        input.templateId,
+      );
+      return next({ ctx: { updateTemplate } });
+    })
     .input(
       z.object({
         name: z.string().optional(),
@@ -30,9 +37,7 @@ export const templateRouter = createTRPCRouter({
         content: z.string().optional(),
       }),
     )
-    .mutation(({ ctx: { team }, input }) =>
-      templateService.updateTemplate(team.id, input),
-    ),
+    .mutation(({ ctx, input }) => ctx.updateTemplate(input)),
 
   deleteTemplate: byId.mutation(({ ctx: { team }, input }) =>
     templateService.deleteTemplate(team.id, input.templateId),

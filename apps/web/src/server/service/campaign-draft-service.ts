@@ -94,31 +94,43 @@ export async function createCampaign(
   });
 }
 
+type CampaignChanges = {
+  name?: string;
+  from?: string;
+  subject?: string;
+  previewText?: string;
+  content?: string;
+  html?: string;
+  contactBookId?: string;
+  replyTo?: string[];
+};
+
+// tRPC checks ownership before parsing changes. Bind the write to that same ID.
+export async function prepareCampaignUpdate(
+  teamId: number,
+  campaignId: string,
+) {
+  const campaign = await requireCampaign(teamId, campaignId);
+  return (changes: CampaignChanges) =>
+    saveCampaignChanges(teamId, campaignId, campaign.domainId, changes);
+}
+
 export async function updateCampaign(
   teamId: number,
-  input: {
-    campaignId: string;
-    name?: string;
-    from?: string;
-    subject?: string;
-    previewText?: string;
-    content?: string;
-    html?: string;
-    contactBookId?: string;
-    replyTo?: string[];
-  },
+  input: CampaignChanges & { campaignId: string },
 ) {
-  const {
-    campaignId,
-    name,
-    from,
-    subject,
-    previewText,
-    content,
-    contactBookId,
-    replyTo,
-  } = input;
-  const campaign = await requireCampaign(teamId, campaignId);
+  const update = await prepareCampaignUpdate(teamId, input.campaignId);
+  return update(input);
+}
+
+async function saveCampaignChanges(
+  teamId: number,
+  campaignId: string,
+  currentDomainId: number,
+  input: CampaignChanges,
+) {
+  const { name, from, subject, previewText, content, contactBookId, replyTo } =
+    input;
   if (contactBookId) {
     const contactBook = await db.contactBook.findUnique({
       where: { id: contactBookId, teamId },
@@ -132,7 +144,7 @@ export async function updateCampaign(
   }
   const domainId = from
     ? (await validateDomainFromEmail(from, teamId)).id
-    : campaign.domainId;
+    : currentDomainId;
   const html = content ? await renderEmailContent(content) : input.html;
   const data = {
     name,

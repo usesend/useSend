@@ -48,26 +48,33 @@ export function createTemplate(
   return db.template.create({ data: { name, subject, teamId } });
 }
 
-export async function updateTemplate(
+type TemplateChanges = {
+  name?: string;
+  subject?: string;
+  content?: string;
+};
+
+// tRPC checks ownership before parsing changes. Bind the write to that same ID.
+export async function prepareTemplateUpdate(
   teamId: number,
-  {
-    templateId,
-    name,
-    subject,
-    content,
-  }: {
-    templateId: string;
-    name?: string;
-    subject?: string;
-    content?: string;
-  },
+  templateId: string,
 ) {
   await requireTemplate(teamId, templateId);
-  const html = content ? await renderEmailContent(content) : null;
-  return db.template.update({
-    where: { id: templateId, teamId },
-    data: { name, subject, content, html },
-  });
+  return async ({ name, subject, content }: TemplateChanges) => {
+    const html = content ? await renderEmailContent(content) : null;
+    return db.template.update({
+      where: { id: templateId, teamId },
+      data: { name, subject, content, html },
+    });
+  };
+}
+
+export async function updateTemplate(
+  teamId: number,
+  input: TemplateChanges & { templateId: string },
+) {
+  const update = await prepareTemplateUpdate(teamId, input.templateId);
+  return update(input);
 }
 
 export async function deleteTemplate(teamId: number, templateId: string) {
