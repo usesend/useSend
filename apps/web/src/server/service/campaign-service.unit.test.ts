@@ -451,6 +451,10 @@ describe("scheduleCampaign", () => {
       html: '<p>Hi <a href="{{unsend_unsubscribe_url}}">Unsubscribe</a></p>',
     });
     mockDb.contact.count.mockResolvedValue(3);
+    mockTx.team.findUnique.mockResolvedValue({
+      isBlocked: false,
+      sendingPausedAt: null,
+    });
     mockTx.campaign.updateMany.mockResolvedValue({ count: 1 });
     mockTx.campaign.findUnique.mockResolvedValue({ guardStoppedAt: null });
     mockReviewHoldFor.mockResolvedValue(null);
@@ -493,6 +497,25 @@ describe("scheduleCampaign", () => {
       expect(data).toMatchObject({ status: "SCHEDULED", scheduledAt });
       if (status === "DRAFT") expect(data.lastCursor).toBeNull();
       else expect(data).not.toHaveProperty("lastCursor");
+    },
+  );
+
+  it.each([
+    { isBlocked: true, sendingPausedAt: null },
+    { isBlocked: false, sendingPausedAt: new Date() },
+  ])(
+    "checks team eligibility under lock before rescheduling a paused campaign: %j",
+    async (team) => {
+      mockTx.team.findUnique.mockResolvedValue(team);
+      await expect(scheduleCampaign(input)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: expect.stringContaining("Sending is paused"),
+      });
+      expect(mockTx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockTx.team.findUnique.mock.invocationCallOrder[0]!,
+      );
+      expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
+      expect(mockQueueGetJob).not.toHaveBeenCalled();
     },
   );
 
@@ -1197,19 +1220,65 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
     },
   );
 
-  it("starts a resumed batch after the last processed contact", async () => {
+  it("only marks an empty batch sent if it is still running", async () => {
     mockDb.campaign.findUnique.mockResolvedValue({
       ...(await mockDb.campaign.findUnique()),
       lastCursor: "contact_2",
     });
     mockDb.contact.findMany.mockResolvedValue([]);
+    mockDb.campaign.updateMany.mockResolvedValue({ count: 0 });
     await capturedBatchHandler.handler({
       data: { campaignId: "campaign_1", teamId: 7 },
     });
-    expect(mockDb.contact.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ cursor: { id: "contact_2" }, skip: 1 }),
-    );
+    expect(mockDb.contact.findMany).toHaveBeenCalledWith({
+      where: {
+        contactBookId: "book_1",
+        subscribed: true,
+        id: { gt: "contact_2" },
+      },
+      orderBy: { id: "asc" },
+      take: 500,
+    });
+    expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
+      where: { id: "campaign_1", teamId: 7, status: "RUNNING" },
+      data: { status: "SENT" },
+    });
+    expect(mockDb.campaign.update).not.toHaveBeenCalled();
   });
+
+  it.each(["PAUSED", "SCHEDULED", "RUNNING"])(
+    "checks for %s between chunks and saves only processed contacts",
+    async (status) => {
+      const batch = Array.from({ length: 30 }, (_, index) => ({
+        ...contacts[0],
+        id: `contact_${index + 10}`,
+      }));
+      mockDb.contact.findMany.mockResolvedValue(batch);
+      // The last contact in the first chunk was already sent on a prior attempt.
+      mockDb.campaignEmail.findMany.mockResolvedValue([
+        { contactId: "contact_34" },
+      ]);
+      mockQueueEmail.mockImplementationOnce(async () => {
+        mockDb.campaign.findUnique.mockResolvedValue({
+          status,
+          guardStoppedAt: null,
+          reviewHoldUntil: null,
+        });
+      });
+      await capturedBatchHandler.handler({
+        data: { campaignId: "campaign_1", teamId: 7 },
+      });
+      const running = status === "RUNNING";
+      expect(mockQueueEmail).toHaveBeenCalledTimes(running ? 29 : 24);
+      expect(mockDb.campaign.update).toHaveBeenCalledWith({
+        where: { id: "campaign_1", teamId: 7 },
+        data: {
+          lastCursor: running ? "contact_39" : "contact_34",
+          lastSentAt: expect.any(Date),
+        },
+      });
+    },
+  );
 
   it("doesn't send a campaign that is still waiting for the Guard", async () => {
     mockDb.campaign.findUnique.mockResolvedValue({

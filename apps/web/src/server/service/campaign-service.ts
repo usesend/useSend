@@ -9,6 +9,7 @@ import { createUnsubscribeUrl } from "~/server/utils/unsubscribe-link";
 import { isIP } from "node:net";
 import { env } from "~/env";
 import { canScheduleCampaign } from "~/lib/constants/campaign";
+import { getCampaignBatchContacts } from "~/server/service/campaign-batch-contacts";
 import {
   Campaign,
   Contact,
@@ -338,6 +339,7 @@ async function saveSchedule(
   data: Prisma.CampaignUpdateManyMutationInput,
 ) {
   const { id, teamId, status, updatedAt } = campaign;
+  await assertTeamCanSend(tx, teamId);
   const { count } = await tx.campaign.updateMany({
     where: { id, teamId, status, updatedAt },
     data: {
@@ -581,7 +583,8 @@ async function assertTeamCanSend(
   if (team?.isBlocked || team?.sendingPausedAt) {
     throw new UnsendApiError({
       code: "FORBIDDEN",
-      message: "Sending is paused on your account, so campaigns can't resume",
+      message:
+        "Sending is paused on your account, so campaigns can't be scheduled or resumed.",
     });
   }
 }
@@ -1474,6 +1477,20 @@ export async function updateCampaignAnalytics(
 
 type CampaignBatchJob = TeamJob<{ campaignId: string }>;
 
+const CAMPAIGN_STATUS_CHECK_INTERVAL = 25;
+
+async function isCampaignRunning(id: string, teamId: number) {
+  const current = await db.campaign.findUnique({
+    where: { id, teamId },
+    select: { status: true, guardStoppedAt: true, reviewHoldUntil: true },
+  });
+  return (
+    current?.status === "RUNNING" &&
+    !current.guardStoppedAt &&
+    !isReviewHeld(current)
+  );
+}
+
 // A failed batch is retried by the scheduler after a short wait, so a batch
 // that keeps failing doesn't run on every 1.5s scheduler tick.
 const CAMPAIGN_BATCH_RETRY_AFTER_MS = 60 * 1000;
@@ -1534,41 +1551,26 @@ export class CampaignBatchService {
           },
           data: { status: "RUNNING" },
         });
-        if (count === 0) {
-          const current = await db.campaign.findUnique({
-            where: { id: campaignId },
-            select: {
-              status: true,
-              guardStoppedAt: true,
-              reviewHoldUntil: true,
-            },
-          });
-          if (
-            current?.status !== "RUNNING" ||
-            current.guardStoppedAt ||
-            isReviewHeld(current)
-          ) {
-            return;
-          }
+        if (
+          count === 0 &&
+          !(await isCampaignRunning(campaignId, campaign.teamId))
+        ) {
+          return;
         }
       }
 
-      const batchSize = campaign.batchSize ?? 500;
-
-      const where = {
-        contactBookId: campaign.contactBookId,
-        subscribed: true,
-      } as const;
-      const pagination: any = {
-        take: batchSize,
-        orderBy: { id: "asc" as const },
-      };
-      if (campaign.lastCursor) {
-        pagination.cursor = { id: campaign.lastCursor };
-        pagination.skip = 1; // do not include the cursor row
+      const contacts = await getCampaignBatchContacts(
+        campaign.contactBookId,
+        campaign.lastCursor,
+        campaign.batchSize ?? 500,
+      );
+      if (contacts.length === 0) {
+        await db.campaign.updateMany({
+          where: { id: campaignId, teamId: campaign.teamId, status: "RUNNING" },
+          data: { status: "SENT" },
+        });
+        return;
       }
-
-      const contacts = await db.contact.findMany({ where, ...pagination });
 
       const contactBook = await db.contactBook.findUnique({
         where: { id: campaign.contactBookId },
@@ -1579,15 +1581,6 @@ export class CampaignBatchService {
         ...BUILT_IN_CONTACT_VARIABLES,
         ...(contactBook?.variables ?? []),
       ];
-
-      if (contacts.length === 0) {
-        // No more contacts -> mark SENT
-        await db.campaign.update({
-          where: { id: campaignId, teamId: campaign.teamId },
-          data: { status: "SENT" },
-        });
-        return;
-      }
 
       // Fetch domain for region and id
       const domain = await db.domain.findUnique({
@@ -1605,8 +1598,18 @@ export class CampaignBatchService {
       });
       const existingSet = new Set(existing.map((e) => e.contactId));
 
-      // Process each contact in this batch
-      for (const contact of contacts) {
+      // Stop between chunks on pause or reschedule, keeping progress even for
+      // contacts already handled by an earlier attempt.
+      let lastCursor = campaign.lastCursor;
+      for (const [index, contact] of contacts.entries()) {
+        if (
+          index > 0 &&
+          index % CAMPAIGN_STATUS_CHECK_INTERVAL === 0 &&
+          !(await isCampaignRunning(campaignId, campaign.teamId))
+        ) {
+          break;
+        }
+        lastCursor = contact.id;
         if (existingSet.has(contact.id)) continue;
 
         try {
@@ -1666,10 +1669,9 @@ export class CampaignBatchService {
       }
 
       // Advance cursor and timestamp
-      const newCursor = contacts[contacts.length - 1]?.id;
       await db.campaign.update({
         where: { id: campaignId, teamId: campaign.teamId },
-        data: { lastCursor: newCursor, lastSentAt: new Date() },
+        data: { lastCursor, lastSentAt: new Date() },
       });
     }),
     {
