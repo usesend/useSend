@@ -567,9 +567,10 @@ async function lockTeamAndCheckNotStopped(
   await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${teamId} FOR UPDATE`;
   const current = await tx.campaign.findUnique({
     where: { id: campaignId, teamId },
-    select: { guardStoppedAt: true },
+    select: { guardStoppedAt: true, scheduledAt: true },
   });
   if (current?.guardStoppedAt) throw campaignUnderReviewError();
+  return current;
 }
 
 async function assertTeamCanSend(
@@ -624,16 +625,15 @@ export async function resumeCampaign({
   // ago and that the scheduler no longer retries on its own.
   await CampaignBatchService.clearFailedBatch(campaignId);
 
-  const status =
-    campaign.scheduledAt && campaign.scheduledAt.getTime() > Date.now()
-      ? "SCHEDULED"
-      : "RUNNING";
-
   // Check again and write the status under the team row lock that pausing and
   // blocking take, so a pause landing in between can't be overwritten.
   await db.$transaction(async (tx) => {
-    await lockTeamAndCheckNotStopped(tx, teamId, campaignId);
+    const current = await lockTeamAndCheckNotStopped(tx, teamId, campaignId);
     await assertTeamCanSend(tx, teamId);
+    const status =
+      current?.scheduledAt && current.scheduledAt.getTime() > Date.now()
+        ? "SCHEDULED"
+        : "RUNNING";
     const { count } = await tx.campaign.updateMany({
       where: { id: campaignId, teamId, status: "PAUSED" },
       data: { status, reviewHoldUntil },
@@ -1501,10 +1501,12 @@ async function canContinueBatch(campaign: Campaign) {
   // re-read the message when necessary, and continue if it still matches.
   if (current.updatedAt.getTime() === campaign.updatedAt.getTime()) return true;
   const latest = await db.campaign.findUnique({
-    where: { id, teamId, updatedAt: current.updatedAt },
+    where: { id, teamId },
   });
   if (
-    !latest ||
+    latest?.status !== "RUNNING" ||
+    latest.guardStoppedAt ||
+    isReviewHeld(latest) ||
     latest.contactBookId !== campaign.contactBookId ||
     latest.lastCursor !== campaign.lastCursor ||
     latest.scheduledAt?.getTime() !== campaign.scheduledAt?.getTime() ||
@@ -1512,7 +1514,7 @@ async function canContinueBatch(campaign: Campaign) {
   ) {
     return false;
   }
-  campaign.updatedAt = current.updatedAt;
+  campaign.updatedAt = latest.updatedAt;
   return true;
 }
 

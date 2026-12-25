@@ -687,6 +687,18 @@ describe("resumeCampaign", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
+  it("uses the latest schedule read under the team lock on resume", async () => {
+    mockTx.campaign.findUnique.mockResolvedValue({
+      guardStoppedAt: null,
+      scheduledAt: new Date(Date.now() + 60_000),
+    });
+    await resumeCampaign({ campaignId: "campaign_1", teamId: 7 });
+    expect(mockTx.campaign.updateMany).toHaveBeenCalledWith({
+      where: { id: "campaign_1", teamId: 7, status: "PAUSED" },
+      data: { status: "SCHEDULED", reviewHoldUntil: null },
+    });
+  });
+
   it("won't resume while sending is paused on the team", async () => {
     mockDb.team.findUnique.mockResolvedValue({
       isBlocked: false,
@@ -1300,6 +1312,29 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
           lastSentAt: expect.any(Date),
         },
       });
+    },
+  );
+
+  it.each(["RUNNING", "PAUSED"])(
+    "rechecks %s when analytics advances again between chunk reads",
+    async (status) => {
+      const original = await mockDb.campaign.findUnique();
+      mockDb.contact.findMany.mockResolvedValue(
+        Array.from({ length: 26 }, (_, id) => ({ ...contacts[0], id: `${id}` })),
+      );
+      mockQueueEmail.mockImplementationOnce(async () => {
+        mockDb.campaign.findUnique
+          .mockResolvedValueOnce({ status: "RUNNING", updatedAt: new Date(1) })
+          .mockImplementation(({ where }) =>
+            where.updatedAt
+              ? null
+              : { ...original, status, sent: 2, updatedAt: new Date(2) },
+          );
+      });
+      await capturedBatchHandler.handler({
+        data: { campaignId: "campaign_1", teamId: 7 },
+      });
+      expect(mockQueueEmail).toHaveBeenCalledTimes(status === "RUNNING" ? 26 : 25);
     },
   );
 

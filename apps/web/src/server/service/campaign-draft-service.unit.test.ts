@@ -149,6 +149,27 @@ describe("campaign drafts", () => {
     });
   });
 
+  it("prevents moving a live cursor to another contact book", async () => {
+    db.contactBook.findUnique.mockResolvedValue({ id: "other_book" });
+    db.campaign.update.mockRejectedValueOnce(
+      Object.assign(new Error("No matching campaign"), { code: "P2025" }),
+    );
+    await expect(
+      updateCampaign(1, { campaignId: draft.id, contactBookId: "other_book" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.campaign.update).toHaveBeenCalledWith({
+      where: {
+        id: draft.id,
+        teamId: 1,
+        OR: [
+          { contactBookId: "other_book" },
+          { status: { in: ["DRAFT", "SCHEDULED"] }, lastCursor: null },
+        ],
+      },
+      data: expect.objectContaining({ contactBookId: "other_book" }),
+    });
+  });
+
   it("copies the draft fields without sending state", async () => {
     await duplicateCampaign(1, draft.id);
     const data = db.campaign.create.mock.calls[0]?.[0].data;

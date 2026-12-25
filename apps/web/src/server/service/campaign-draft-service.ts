@@ -131,7 +131,7 @@ async function saveCampaignChanges(
 ) {
   const { name, from, subject, previewText, content, contactBookId, replyTo } =
     input;
-  if (contactBookId) {
+  if (contactBookId !== undefined) {
     const contactBook = await db.contactBook.findUnique({
       where: { id: contactBookId, teamId },
     });
@@ -157,7 +157,37 @@ async function saveCampaignChanges(
     replyTo,
     domainId,
   };
-  const where = { id: campaignId, teamId };
+  const where: Prisma.CampaignWhereUniqueInput = { id: campaignId, teamId };
+  if (contactBookId !== undefined) {
+    // Progress belongs to one audience. Check on the write so the worker
+    // can't start between validation and a switch to another contact book.
+    where.OR = [
+      { contactBookId },
+      { status: { in: ["DRAFT", "SCHEDULED"] }, lastCursor: null },
+    ];
+  }
+
+  async function save(client: Pick<typeof db, "campaign">, hold?: Date) {
+    try {
+      return await client.campaign.update({
+        where,
+        data: hold ? { ...data, reviewHoldUntil: hold } : data,
+      });
+    } catch (error) {
+      if (
+        contactBookId !== undefined &&
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "P2025"
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "The contact book can only change before sending starts.",
+        });
+      }
+      throw error;
+    }
+  }
 
   // Changing what a sending campaign says sends it back for the Guard's
   // check (new teams only; never clears a hold that's still waiting).
@@ -171,7 +201,7 @@ async function saveCampaignChanges(
   ].some((value) => value !== undefined);
   const reviewHoldUntil = changesContent ? await reviewHoldFor(teamId) : null;
   if (!reviewHoldUntil) {
-    return db.campaign.update({ where, data });
+    return save(db);
   }
 
   // Under the Team row lock the Guard's approval takes, decide from the
@@ -179,15 +209,12 @@ async function saveCampaignChanges(
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${teamId} FOR UPDATE`;
     const current = await tx.campaign.findUnique({
-      where,
+      where: { id: campaignId, teamId },
       select: { status: true },
     });
     const sending =
       current?.status === "SCHEDULED" || current?.status === "RUNNING";
-    return tx.campaign.update({
-      where,
-      data: sending ? { ...data, reviewHoldUntil } : data,
-    });
+    return save(tx, sending ? reviewHoldUntil : undefined);
   });
 }
 
