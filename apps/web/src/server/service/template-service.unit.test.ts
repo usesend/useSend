@@ -83,7 +83,7 @@ describe("templates", () => {
     });
   });
 
-  it("renders the updated content and preserves null HTML on metadata-only updates", async () => {
+  it("renders the updated content", async () => {
     await updateTemplate(1, { templateId: source.id, content: source.content });
     expect(template.update).toHaveBeenCalledWith({
       where: { id: source.id, teamId: 1 },
@@ -92,14 +92,28 @@ describe("templates", () => {
         html: expect.stringContaining("Hello"),
       }),
     });
-    await updateTemplate(1, { templateId: source.id, name: "New" });
-    expect(template.update).toHaveBeenLastCalledWith({
+  });
+
+  it.each([{ name: "New" }, { subject: "New subject" }])(
+    "leaves cached HTML untouched when saving %j",
+    async (changes) => {
+      await updateTemplate(1, { templateId: source.id, ...changes });
+      const { data } = template.update.mock.calls[0]![0];
+      expect(data).toMatchObject(changes);
+      expect(data).not.toHaveProperty("content");
+      expect(data).not.toHaveProperty("html");
+    },
+  );
+
+  it("clears cached HTML when explicitly clearing content", async () => {
+    await updateTemplate(1, { templateId: source.id, content: "" });
+    expect(template.update).toHaveBeenCalledWith({
       where: { id: source.id, teamId: 1 },
-      data: expect.objectContaining({ name: "New", html: null }),
+      data: expect.objectContaining({ content: "", html: null }),
     });
   });
 
-  it("copies editor content without cached HTML", async () => {
+  it("copies editor content and cached HTML", async () => {
     await duplicateTemplate(1, source.id);
     expect(template.create).toHaveBeenCalledWith({
       data: {
@@ -107,6 +121,7 @@ describe("templates", () => {
         teamId: 1,
         subject: source.subject,
         content: source.content,
+        html: source.html,
       },
     });
   });

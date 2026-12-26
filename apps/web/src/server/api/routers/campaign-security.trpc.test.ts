@@ -32,7 +32,11 @@ vi.mock("~/server/auth", () => ({
   getServerAuthSession: vi.fn(),
 }));
 
-vi.mock("~/server/service/campaign-service", () => ({}));
+vi.mock("~/server/service/campaign-service", () => ({
+  scheduleCampaign: vi.fn(),
+  resumeCampaign: vi.fn(),
+  pauseCampaign: vi.fn(),
+}));
 vi.mock("~/server/service/guard-service", () => ({
   reviewHoldFor: mockReviewHoldFor,
 }));
@@ -44,6 +48,8 @@ vi.mock("~/server/service/domain-service", () => ({
 import { createCallerFactory } from "~/server/api/trpc";
 import { campaignRouter } from "~/server/api/routers/campaign";
 import { templateRouter } from "~/server/api/routers/template";
+import { UnsendApiError } from "~/server/public-api/api-error";
+import * as campaignService from "~/server/service/campaign-service";
 
 const createCaller = createCallerFactory(campaignRouter);
 
@@ -62,6 +68,26 @@ function getContext() {
     },
   } as any;
 }
+
+describe("campaign state errors", () => {
+  it.each(["scheduleCampaign", "resumeCampaign", "pauseCampaign"] as const)(
+    "returns BAD_REQUEST and the service message for %s",
+    async (action) => {
+      mockDb.teamUser.findFirst.mockResolvedValue({ team: { id: 10 } });
+      mockDb.campaign.findUnique.mockResolvedValue({ id: "camp", teamId: 10 });
+      const error = new UnsendApiError({
+        code: "BAD_REQUEST",
+        message: "This campaign has already been sent.",
+      });
+      vi.mocked(campaignService[action]).mockRejectedValue(error);
+      const caller = createCaller(getContext());
+      await expect(caller[action]({ campaignId: "camp" })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: error.message,
+      });
+    },
+  );
+});
 
 describe("update authorization before payload validation", () => {
   beforeEach(() => {

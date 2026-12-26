@@ -1,4 +1,5 @@
 import { CampaignStatus } from "@prisma/client";
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
   teamProcedure,
@@ -6,12 +7,25 @@ import {
   campaignProcedure,
   publicProcedure,
 } from "~/server/api/trpc";
+import { UnsendApiError } from "~/server/public-api/api-error";
 import * as drafts from "~/server/service/campaign-draft-service";
 import * as campaignService from "~/server/service/campaign-service";
 import { getImageUploadUrl } from "~/server/service/storage-service";
 
 const statuses = Object.values(CampaignStatus) as [CampaignStatus];
 const byId = teamProcedure.input(z.object({ campaignId: z.string() }));
+
+function handleCampaignError(error: unknown): never {
+  if (
+    error instanceof UnsendApiError &&
+    (error.code === "BAD_REQUEST" ||
+      error.code === "FORBIDDEN" ||
+      error.code === "NOT_FOUND")
+  ) {
+    throw new TRPCError({ code: error.code, message: error.message });
+  }
+  throw error;
+}
 
 export const campaignRouter = createTRPCRouter({
   getCampaigns: teamProcedure
@@ -116,28 +130,28 @@ export const campaignRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx: { team }, input }) => {
-      await campaignService.scheduleCampaign({
-        campaignId: input.campaignId,
-        teamId: team.id,
-        scheduledAt: input.scheduledAt,
-        batchSize: input.batchSize,
-      });
+      await campaignService
+        .scheduleCampaign({
+          campaignId: input.campaignId,
+          teamId: team.id,
+          scheduledAt: input.scheduledAt,
+          batchSize: input.batchSize,
+        })
+        .catch(handleCampaignError);
       return { ok: true };
     }),
 
   pauseCampaign: campaignProcedure.mutation(async ({ ctx: { campaign } }) => {
-    await campaignService.pauseCampaign({
-      campaignId: campaign.id,
-      teamId: campaign.teamId,
-    });
+    await campaignService
+      .pauseCampaign({ campaignId: campaign.id, teamId: campaign.teamId })
+      .catch(handleCampaignError);
     return { ok: true };
   }),
 
   resumeCampaign: campaignProcedure.mutation(async ({ ctx: { campaign } }) => {
-    await campaignService.resumeCampaign({
-      campaignId: campaign.id,
-      teamId: campaign.teamId,
-    });
+    await campaignService
+      .resumeCampaign({ campaignId: campaign.id, teamId: campaign.teamId })
+      .catch(handleCampaignError);
     return { ok: true };
   }),
 

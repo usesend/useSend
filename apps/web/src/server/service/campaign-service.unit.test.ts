@@ -10,7 +10,6 @@ const { mockDb, mockTx, mockUpdateContactSubscription } = vi.hoisted(() => {
       findUnique: vi.fn(),
     },
     campaign: {
-      update: vi.fn(),
       updateMany: vi.fn(),
       findUnique: vi.fn(),
     },
@@ -97,10 +96,6 @@ vi.mock("~/server/db", () => ({
   db: mockDb,
 }));
 
-vi.mock("@usesend/email-editor/src/renderer", () => ({
-  EmailRenderer: vi.fn(),
-}));
-
 vi.mock("~/env", () => ({
   env: {
     NEXTAUTH_SECRET: "test-secret",
@@ -156,8 +151,11 @@ vi.mock("~/server/service/guard-service", () => ({
   reviewBody: {},
   reviewHoldFor: mockReviewHoldFor,
   assertGuardMayAct: mockAssertGuardMayAct,
-  campaignContentHash: (c: { subject: string; html: string | null }) =>
-    `${c.subject}|${c.html}`,
+  campaignContentHash: (c: {
+    subject: string;
+    html: string | null;
+    content?: string | null;
+  }) => `${c.subject}|${c.html}|${c.content ?? ""}`,
   isReviewHeld: (campaign: { reviewHoldUntil?: Date | null }) =>
     Boolean(
       campaign.reviewHoldUntil &&
@@ -182,8 +180,10 @@ import {
   customerReason,
   guardHoldFor,
   guardReviewCampaign,
+  pauseCampaign,
   resumeCampaign,
   scheduleCampaign,
+  sendCampaign,
   subscribeContact,
   unsubscribeContact,
 } from "~/server/service/campaign-service";
@@ -195,6 +195,7 @@ const input = {
   },
   campaign: {
     id: "campaign_1",
+    contactBookId: "book_1",
     from: "sender@example.com",
     subject: "Hello",
     html: "<p>Hello</p>",
@@ -213,6 +214,7 @@ const input = {
 describe("recordCampaignContactFailure", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockTx.$queryRaw.mockResolvedValue([{ contactBookId: "book_1" }]);
   });
 
   it("marks an existing campaign email as failed and records the error", async () => {
@@ -376,6 +378,7 @@ describe("CampaignBatchService", () => {
       expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
         where: {
           id: "campaign_1",
+          teamId: 7,
           status: { in: ["SCHEDULED", "RUNNING"] },
           updatedAt: seenUpdatedAt,
         },
@@ -437,26 +440,131 @@ describe("CampaignBatchService", () => {
 });
 
 describe("scheduleCampaign", () => {
+  const updatedAt = new Date("2026-11-22T10:00:00Z");
+  const input = { campaignId: "campaign_1", teamId: 7 };
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockDb.campaign.findUnique.mockResolvedValue({
       id: "campaign_1",
       teamId: 7,
       status: "PAUSED",
+      lastCursor: "contact_2",
+      updatedAt,
       contactBookId: "book_1",
       content: null,
       html: '<p>Hi <a href="{{unsend_unsubscribe_url}}">Unsubscribe</a></p>',
     });
     mockDb.contact.count.mockResolvedValue(3);
-    mockTx.campaign.update.mockResolvedValue({});
+    mockTx.team.findUnique.mockResolvedValue({
+      isBlocked: false,
+      sendingPausedAt: null,
+    });
+    mockTx.campaign.updateMany.mockResolvedValue({ count: 1 });
     mockTx.campaign.findUnique.mockResolvedValue({ guardStoppedAt: null });
     mockReviewHoldFor.mockResolvedValue(null);
+  });
+
+  it.each(["SENT", "RUNNING"])(
+    "rejects %s before rendering or queueing",
+    async (status) => {
+      mockDb.campaign.findUnique.mockResolvedValue({ status, content: "invalid" });
+      const error = {
+        code: "BAD_REQUEST",
+        status: 400,
+        message: expect.stringContaining(status.toLowerCase()),
+      };
+      await expect(scheduleCampaign(input)).rejects.toMatchObject(error);
+      await expect(sendCampaign(input.campaignId)).rejects.toMatchObject(error);
+      expect(mockDb.$transaction).not.toHaveBeenCalled();
+      expect(mockDb.campaign.update).not.toHaveBeenCalled();
+      expect(mockQueueGetJob).not.toHaveBeenCalled();
+      expect(mockQueueAdd).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["DRAFT", "SCHEDULED", "PAUSED"])(
+    "schedules %s and resets the cursor only for a draft",
+    async (status) => {
+      mockDb.campaign.findUnique.mockResolvedValue({
+        ...(await mockDb.campaign.findUnique()),
+        status,
+      });
+      const scheduledAt = new Date(Date.now() + 60_000);
+      await scheduleCampaign({ ...input, scheduledAt });
+      const { where, data } = mockTx.campaign.updateMany.mock.calls[0]![0];
+      expect(where).toEqual({
+        id: input.campaignId,
+        teamId: 7,
+        status,
+        updatedAt,
+      });
+      expect(data).toMatchObject({ status: "SCHEDULED", scheduledAt });
+      expect(mockTx.team.findUnique).toHaveBeenCalledTimes(
+        status === "PAUSED" ? 1 : 0,
+      );
+      if (status === "DRAFT") expect(data.lastCursor).toBeNull();
+      else expect(data).not.toHaveProperty("lastCursor");
+    },
+  );
+
+  it.each([
+    { isBlocked: true, sendingPausedAt: null },
+    { isBlocked: false, sendingPausedAt: new Date() },
+  ])(
+    "checks team eligibility under lock before rescheduling a paused campaign: %j",
+    async (team) => {
+      mockTx.team.findUnique.mockResolvedValue(team);
+      await expect(scheduleCampaign(input)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: expect.stringContaining("Sending is paused"),
+      });
+      expect(mockTx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockTx.team.findUnique.mock.invocationCallOrder[0]!,
+      );
+      expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
+      expect(mockQueueGetJob).not.toHaveBeenCalled();
+    },
+  );
+
+  it("saves rendered HTML only in the conditional schedule write", async () => {
+    mockDb.campaign.findUnique.mockResolvedValue({
+      ...(await mockDb.campaign.findUnique()),
+      content: JSON.stringify({
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Latest {{usesend_unsubscribe_url}}" }],
+          },
+        ],
+      }),
+    });
+    await scheduleCampaign(input);
+    expect(mockDb.campaign.update).not.toHaveBeenCalled();
+    expect(mockTx.campaign.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ teamId: 7, updatedAt }),
+      data: expect.objectContaining({
+        status: "SCHEDULED",
+        html: expect.stringContaining("Latest"),
+      }),
+    });
+  });
+
+  it("does not clear failed batches if the campaign changed during scheduling", async () => {
+    mockTx.campaign.updateMany.mockResolvedValue({ count: 0 });
+    await expect(scheduleCampaign(input)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("changed"),
+    });
+    expect(mockQueueGetJob).not.toHaveBeenCalled();
   });
 
   it("logs only IDs and the error name for malformed campaign JSON", async () => {
     mockDb.campaign.findUnique.mockResolvedValueOnce({
       id: "campaign_1",
       teamId: 7,
+      status: "DRAFT",
       content: "private@example.com",
     });
 
@@ -479,7 +587,7 @@ describe("scheduleCampaign", () => {
     ).rejects.toThrow("Our team is reviewing this campaign");
 
     expect(mockTx.$queryRaw).toHaveBeenCalled();
-    expect(mockTx.campaign.update).not.toHaveBeenCalled();
+    expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
   });
 
   it("makes a new team's campaign wait for the Guard's check", async () => {
@@ -490,7 +598,7 @@ describe("scheduleCampaign", () => {
     await scheduleCampaign({ campaignId: "campaign_1", teamId: 7 });
 
     expect(mockReviewHoldFor).toHaveBeenCalledWith(7);
-    expect(mockTx.campaign.update).toHaveBeenCalledWith(
+    expect(mockTx.campaign.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ reviewHoldUntil: until }),
       }),
@@ -507,17 +615,35 @@ describe("scheduleCampaign", () => {
     await scheduleCampaign({ campaignId: "campaign_1", teamId: 7 });
 
     expect(job.remove).toHaveBeenCalled();
-    expect(mockTx.campaign.update).toHaveBeenCalledWith(
+    expect(mockTx.campaign.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "campaign_1" },
+        where: { id: "campaign_1", teamId: 7, status: "PAUSED", updatedAt },
         data: expect.objectContaining({ status: "SCHEDULED" }),
       }),
     );
     // The new schedule is saved before the failed batch is cleared, so the
     // scheduler can't start an early batch in between.
-    expect(mockTx.campaign.update.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(mockTx.campaign.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
       job.remove.mock.invocationCallOrder[0]!,
     );
+  });
+});
+
+describe("pauseCampaign", () => {
+  it("cannot turn a sent campaign into a resumable one, even if it just finished", async () => {
+    mockDb.campaign.findUnique.mockResolvedValue({ status: "RUNNING" });
+    mockDb.campaign.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      pauseCampaign({ campaignId: "campaign_1", teamId: 7 }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "campaign_1",
+        teamId: 7,
+        status: { in: ["SCHEDULED", "RUNNING", "PAUSED"] },
+      },
+      data: { status: "PAUSED" },
+    });
   });
 });
 
@@ -527,6 +653,8 @@ describe("resumeCampaign", () => {
     mockDb.campaign.findUnique.mockResolvedValue({
       id: "campaign_1",
       teamId: 7,
+      status: "PAUSED",
+      lastCursor: "contact_2",
       scheduledAt: null,
     });
     mockDb.team.findUnique.mockResolvedValue({
@@ -537,9 +665,40 @@ describe("resumeCampaign", () => {
       isBlocked: false,
       sendingPausedAt: null,
     });
-    mockTx.campaign.update.mockResolvedValue({});
+    mockTx.campaign.updateMany.mockResolvedValue({ count: 1 });
     mockTx.campaign.findUnique.mockResolvedValue({ guardStoppedAt: null });
     mockReviewHoldFor.mockResolvedValue(null);
+  });
+
+  it.each(["SENT", "RUNNING", "DRAFT", "SCHEDULED"])(
+    "rejects resume for %s before touching the queue",
+    async (status) => {
+      mockDb.campaign.findUnique.mockResolvedValue({ status });
+      await expect(
+        resumeCampaign({ campaignId: "campaign_1", teamId: 7 }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST", status: 400 });
+      expect(mockQueueGetJob).not.toHaveBeenCalled();
+      expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it("cannot overwrite another resume or a completed send", async () => {
+    mockTx.campaign.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      resumeCampaign({ campaignId: "campaign_1", teamId: 7 }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("uses the latest schedule read under the team lock on resume", async () => {
+    mockTx.campaign.findUnique.mockResolvedValue({
+      guardStoppedAt: null,
+      scheduledAt: new Date(Date.now() + 60_000),
+    });
+    await resumeCampaign({ campaignId: "campaign_1", teamId: 7 });
+    expect(mockTx.campaign.updateMany).toHaveBeenCalledWith({
+      where: { id: "campaign_1", teamId: 7, status: "PAUSED" },
+      data: { status: "SCHEDULED", reviewHoldUntil: null },
+    });
   });
 
   it("won't resume while sending is paused on the team", async () => {
@@ -553,13 +712,14 @@ describe("resumeCampaign", () => {
     ).rejects.toThrow("Sending is paused");
 
     expect(mockQueueGetJob).not.toHaveBeenCalled();
-    expect(mockTx.campaign.update).not.toHaveBeenCalled();
+    expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
   });
 
   it("won't resume a campaign the Guard stopped", async () => {
     mockDb.campaign.findUnique.mockResolvedValue({
       id: "campaign_1",
       teamId: 7,
+      status: "PAUSED",
       scheduledAt: null,
       guardStoppedAt: new Date(),
     });
@@ -569,7 +729,7 @@ describe("resumeCampaign", () => {
     ).rejects.toThrow("Our team is reviewing this campaign");
 
     expect(mockQueueGetJob).not.toHaveBeenCalled();
-    expect(mockTx.campaign.update).not.toHaveBeenCalled();
+    expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
   });
 
   it("sends a new team's resumed campaign back for the Guard's check", async () => {
@@ -579,8 +739,8 @@ describe("resumeCampaign", () => {
 
     await resumeCampaign({ campaignId: "campaign_1", teamId: 7 });
 
-    expect(mockTx.campaign.update).toHaveBeenCalledWith({
-      where: { id: "campaign_1" },
+    expect(mockTx.campaign.updateMany).toHaveBeenCalledWith({
+      where: { id: "campaign_1", teamId: 7, status: "PAUSED" },
       data: { status: "RUNNING", reviewHoldUntil: until },
     });
   });
@@ -595,7 +755,7 @@ describe("resumeCampaign", () => {
       resumeCampaign({ campaignId: "campaign_1", teamId: 7 }),
     ).rejects.toThrow("Sending is paused");
 
-    expect(mockTx.campaign.update).not.toHaveBeenCalled();
+    expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
   });
 
   it("won't resume if the Guard stops it while resuming", async () => {
@@ -605,7 +765,7 @@ describe("resumeCampaign", () => {
     await expect(
       resumeCampaign({ campaignId: "campaign_1", teamId: 7 }),
     ).rejects.toThrow("Our team is reviewing this campaign");
-    expect(mockTx.campaign.update).not.toHaveBeenCalled();
+    expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
   });
 
   it("won't overwrite a pause that lands after the first check", async () => {
@@ -623,7 +783,7 @@ describe("resumeCampaign", () => {
     expect(mockTx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
       mockTx.team.findUnique.mock.invocationCallOrder[0]!,
     );
-    expect(mockTx.campaign.update).not.toHaveBeenCalled();
+    expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
   });
 
   it("clears a failed batch so the scheduler can continue the campaign", async () => {
@@ -637,8 +797,8 @@ describe("resumeCampaign", () => {
 
     expect(mockQueueGetJob).toHaveBeenCalledWith("campaign-batch-campaign_1");
     expect(job.remove).toHaveBeenCalled();
-    expect(mockTx.campaign.update).toHaveBeenCalledWith({
-      where: { id: "campaign_1" },
+    expect(mockTx.campaign.updateMany).toHaveBeenCalledWith({
+      where: { id: "campaign_1", teamId: 7, status: "PAUSED" },
       data: { status: "RUNNING", reviewHoldUntil: null },
     });
   });
@@ -665,7 +825,7 @@ describe("resumeCampaign", () => {
       resumeCampaign({ campaignId: "campaign_1", teamId: 7 }),
     ).rejects.toThrow("Job is locked");
 
-    expect(mockTx.campaign.update).not.toHaveBeenCalled();
+    expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -678,7 +838,7 @@ describe("guardReviewCampaign", () => {
     previewText: null,
     html: "<p>Launch</p>",
   };
-  const hash = "Launch|<p>Launch</p>";
+  const hash = "Launch|<p>Launch</p>|";
 
   function campaign(overrides: Record<string, unknown> = {}) {
     return {
@@ -721,7 +881,7 @@ describe("guardReviewCampaign", () => {
     expect(mockAssertGuardMayAct).toHaveBeenCalled();
     expect(mockTx.$queryRaw).toHaveBeenCalled();
     expect(mockTx.campaign.updateMany).toHaveBeenCalledWith({
-      where: { id: "cmp_1", status: "SCHEDULED" },
+      where: { id: "cmp_1", teamId: 7, status: "SCHEDULED" },
       data: {
         status: "PAUSED",
         reviewHoldUntil: null,
@@ -803,7 +963,7 @@ describe("guardReviewCampaign", () => {
 
     expect(result.status).toBe("SCHEDULED");
     expect(mockTx.campaign.updateMany).toHaveBeenCalledWith({
-      where: { id: "cmp_1", updatedAt },
+      where: { id: "cmp_1", teamId: 7, updatedAt },
       data: { reviewHoldUntil: null },
     });
   });
@@ -874,7 +1034,7 @@ describe("guardReviewCampaign", () => {
     expect(result.status).toBe("SCHEDULED");
     expect(job.remove).toHaveBeenCalled();
     expect(mockTx.campaign.updateMany).toHaveBeenCalledWith({
-      where: { id: "cmp_1", updatedAt },
+      where: { id: "cmp_1", teamId: 7, updatedAt },
       data: { status: "SCHEDULED", guardStoppedAt: null, reviewHoldUntil: null },
     });
   });
@@ -990,7 +1150,7 @@ describe("adminReleaseCampaign", () => {
 
     expect(mockTx.$queryRaw).toHaveBeenCalled();
     expect(mockTx.campaign.updateMany).toHaveBeenCalledWith({
-      where: { id: "cmp_1", guardStoppedAt: { not: null } },
+      where: { id: "cmp_1", teamId: 7, guardStoppedAt: { not: null } },
       data: { status: "SCHEDULED", guardStoppedAt: null, reviewHoldUntil: null },
     });
     expect(mockTx.teamAction.create).toHaveBeenCalledWith({
@@ -1020,6 +1180,13 @@ describe("adminReleaseCampaign", () => {
 });
 
 describe("campaign batch worker, re-running a batch that failed part-way", () => {
+  const progress = {
+    id: "campaign_1",
+    teamId: 7,
+    contactBookId: "book_1",
+    lastCursor: null,
+  };
+  const updatedAt = new Date("2026-12-01T00:00:00Z");
   const contacts = ["contact_1", "contact_2", "contact_3"].map((id) => ({
     id,
     email: `${id}@example.com`,
@@ -1033,14 +1200,12 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
   beforeEach(() => {
     vi.clearAllMocks();
     mockDb.campaign.findUnique.mockResolvedValue({
-      id: "campaign_1",
-      teamId: 7,
-      contactBookId: "book_1",
+      ...progress,
+      updatedAt,
       domainId: 3,
       status: "RUNNING",
       scheduledAt: null,
       batchSize: 500,
-      lastCursor: null,
       content: null,
       html: "<p>Hello</p>",
       from: "news@example.com",
@@ -1061,10 +1226,121 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
     mockDb.email.create.mockImplementation(async ({ data }: any) => ({
       id: `email_${data.contactId}`,
     }));
+    mockTx.$queryRaw.mockResolvedValue([{ ...progress, status: "RUNNING" }]);
+    mockTx.email.create.mockImplementation(mockDb.email.create);
     mockDb.campaignEmail.create.mockResolvedValue({});
     mockDb.campaign.update.mockResolvedValue({});
     mockQueueEmail.mockResolvedValue(undefined);
   });
+
+  it.each(["SENT", "PAUSED", "DRAFT"])(
+    "ignores a stale batch for %s",
+    async (status) => {
+      mockDb.campaign.findUnique.mockResolvedValue({
+        status,
+        contactBookId: "book_1",
+      });
+      await capturedBatchHandler.handler({
+        data: { campaignId: "campaign_1", teamId: 7 },
+      });
+      expect(mockDb.contact.findMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it("only marks an empty batch sent if it is still running", async () => {
+    mockDb.campaign.findUnique.mockResolvedValue({
+      ...(await mockDb.campaign.findUnique()),
+      lastCursor: "contact_2",
+    });
+    mockDb.contact.findMany.mockResolvedValue([]);
+    mockDb.campaign.updateMany.mockResolvedValue({ count: 0 });
+    await capturedBatchHandler.handler({
+      data: { campaignId: "campaign_1", teamId: 7 },
+    });
+    expect(mockDb.contact.findMany).toHaveBeenCalledWith({
+      where: {
+        contactBookId: "book_1",
+        subscribed: true,
+        id: { gt: "contact_2" },
+      },
+      orderBy: { id: "asc" },
+      take: 500,
+    });
+    expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
+      where: { ...progress, lastCursor: "contact_2", status: "RUNNING" },
+      data: { status: "SENT" },
+    });
+    expect(mockDb.campaign.update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { change: { status: "PAUSED" }, continues: false },
+    { change: { status: "SCHEDULED" }, continues: false },
+    { change: { subject: "Edited" }, continues: false },
+    { change: { html: "<p>Edited</p>" }, continues: false },
+    { change: { content: '{"type":"doc"}' }, continues: false },
+    { change: { contactBookId: "book_2" }, continues: false },
+    { change: { scheduledAt: new Date() }, continues: false },
+    { change: { sent: 10 }, continues: true },
+    { change: {}, continues: true },
+  ])(
+    "checks for changes between chunks and saves only processed contacts: %j",
+    async ({ change, continues }) => {
+      const batch = Array.from({ length: 30 }, (_, index) => ({
+        ...contacts[0],
+        id: `contact_${index + 10}`,
+      }));
+      mockDb.contact.findMany.mockResolvedValue(batch);
+      // The last contact in the first chunk was already sent on a prior attempt.
+      mockDb.campaignEmail.findMany.mockResolvedValue([
+        { contactId: "contact_34" },
+      ]);
+      const original = await mockDb.campaign.findUnique();
+      mockQueueEmail.mockImplementationOnce(async () => {
+        mockDb.campaign.findUnique.mockResolvedValue({
+          ...original,
+          ...change,
+          updatedAt: Object.keys(change).length
+            ? new Date(updatedAt.getTime() + 1)
+            : updatedAt,
+        });
+      });
+      await capturedBatchHandler.handler({
+        data: { campaignId: "campaign_1", teamId: 7 },
+      });
+      expect(mockQueueEmail).toHaveBeenCalledTimes(continues ? 29 : 24);
+      expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
+        where: progress,
+        data: {
+          lastCursor: continues ? "contact_39" : "contact_34",
+          lastSentAt: expect.any(Date),
+        },
+      });
+    },
+  );
+
+  it.each(["RUNNING", "PAUSED"])(
+    "rechecks %s when analytics advances again between chunk reads",
+    async (status) => {
+      const original = await mockDb.campaign.findUnique();
+      mockDb.contact.findMany.mockResolvedValue(
+        Array.from({ length: 26 }, (_, id) => ({ ...contacts[0], id: `${id}` })),
+      );
+      mockQueueEmail.mockImplementationOnce(async () => {
+        mockDb.campaign.findUnique
+          .mockResolvedValueOnce({ status: "RUNNING", updatedAt: new Date(1) })
+          .mockImplementation(({ where }) =>
+            where.updatedAt
+              ? null
+              : { ...original, status, sent: 2, updatedAt: new Date(2) },
+          );
+      });
+      await capturedBatchHandler.handler({
+        data: { campaignId: "campaign_1", teamId: 7 },
+      });
+      expect(mockQueueEmail).toHaveBeenCalledTimes(status === "RUNNING" ? 26 : 25);
+    },
+  );
 
   it("doesn't send a campaign that is still waiting for the Guard", async () => {
     mockDb.campaign.findUnique.mockResolvedValue({
@@ -1095,8 +1371,10 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
 
     expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
       where: {
-        id: "campaign_1",
+        ...progress,
         status: "SCHEDULED",
+        updatedAt,
+        scheduledAt: null,
         guardStoppedAt: null,
         OR: [{ reviewHoldUntil: null }, { reviewHoldUntil: { lte: expect.any(Date) } }],
       },
@@ -1168,8 +1446,8 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
       "email_contact_2",
       "email_contact_3",
     ]);
-    expect(mockDb.campaign.update).toHaveBeenCalledWith({
-      where: { id: "campaign_1" },
+    expect(mockDb.campaign.updateMany).toHaveBeenCalledWith({
+      where: progress,
       data: { lastCursor: "contact_3", lastSentAt: expect.any(Date) },
     });
   });
@@ -1187,9 +1465,9 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
       return {};
     });
     // The first run fails at the very end, when saving its progress.
-    mockDb.campaign.update
+    mockDb.campaign.updateMany
       .mockRejectedValueOnce(new Error("connection reset"))
-      .mockResolvedValue({});
+      .mockResolvedValue({ count: 1 });
 
     const job = { data: { campaignId: "campaign_1", teamId: 7 } };
     await expect(capturedBatchHandler.handler(job)).rejects.toThrow(
@@ -1202,8 +1480,8 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
 
     expect(mockQueueEmail).toHaveBeenCalledTimes(3);
     expect(mockDb.email.create).toHaveBeenCalledTimes(3);
-    expect(mockDb.campaign.update).toHaveBeenLastCalledWith({
-      where: { id: "campaign_1" },
+    expect(mockDb.campaign.updateMany).toHaveBeenLastCalledWith({
+      where: progress,
       data: { lastCursor: "contact_3", lastSentAt: expect.any(Date) },
     });
   });
