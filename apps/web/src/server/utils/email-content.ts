@@ -23,7 +23,11 @@ export function addCampaignPreview(html: string, previewText?: string) {
     },
   });
   parser.end(html);
-  const preview = `<div data-usesend-preview="" style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${escapeHtml(previewText)}</div>`;
+  // Match jsx-email's Preview padding so inbox snippets don't include body text.
+  const padding = "\u00a0\u200c\u200b\u200d\u200e\u200f\ufeff".repeat(
+    Math.max(0, 150 - previewText.length),
+  );
+  const preview = `<div data-usesend-preview="" style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${escapeHtml(previewText)}${padding}</div>`;
   return html.slice(0, bodyStart) + preview + html.slice(bodyStart);
 }
 

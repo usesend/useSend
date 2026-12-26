@@ -1266,9 +1266,8 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
     const { html, text } = mockDb.email.create.mock.calls[0]![0].data;
     expect(text).toBeUndefined();
     expect(html).toMatch(/^<div data-usesend-preview=.*display:none/);
-    expect(html).toContain(
-      "News for Ada &lt;img&gt; &amp; more</div><p>Hello Ada</p>",
-    );
+    expect(html).toContain("News for Ada &lt;img&gt; &amp; more");
+    expect(html).toContain("</div><p>Hello Ada</p>");
     expect(html).toContain(
       'href="https://example.test/unsubscribe?id=contact_2-campaign_1&hash=',
     );

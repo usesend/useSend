@@ -309,7 +309,7 @@ describe("EmailQueueService send retries", () => {
 
       const sent = mockSendRawEmail.mock.calls[0]![0];
       expect(sent.html).toBe(html);
-      expect(sent.text).toContain("Hello Ada");
+      expect(sent.text).toMatch(/^Hello Ada/);
       expect(sent.text).toContain("Here is your update.");
       expect(sent.text).toContain(url);
       expect(sent.text).not.toContain("preview");
