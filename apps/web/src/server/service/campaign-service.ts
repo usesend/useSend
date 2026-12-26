@@ -1150,6 +1150,8 @@ export async function lockCampaignAudience(
   teamId: number,
   campaignId: string,
 ) {
+  // Take the Email foreign key's lock before Campaign, in the Guard's order.
+  await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${teamId} FOR KEY SHARE`;
   const [campaign] = await tx.$queryRaw<
     Pick<Campaign, "status" | "contactBookId">[]
   >`SELECT status, "contactBookId" FROM "Campaign"

@@ -208,9 +208,10 @@ async function saveCampaignChanges(
     if (!current) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Campaign not found" });
     }
+    const switchingBooks =
+      contactBookId !== undefined && contactBookId !== current.contactBookId;
     if (
-      contactBookId !== undefined &&
-      contactBookId !== current.contactBookId &&
+      switchingBooks &&
       !(await canChangeAudience(tx, campaignId, current.status))
     ) {
       throw new TRPCError({
@@ -222,7 +223,11 @@ async function saveCampaignChanges(
       current.status === "SCHEDULED" || current.status === "RUNNING";
     return tx.campaign.update({
       where,
-      data: sending && reviewHoldUntil ? { ...data, reviewHoldUntil } : data,
+      data: {
+        ...data,
+        ...(switchingBooks ? { lastCursor: null, lastSentAt: null } : {}),
+        ...(sending && reviewHoldUntil ? { reviewHoldUntil } : {}),
+      },
     });
   });
 }

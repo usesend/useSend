@@ -125,6 +125,18 @@ describeIntegration("campaign audience changes", () => {
     ).toBe(1);
   });
 
+  it("discards progress from a failed batch with no emails when switching books", async () => {
+    const { data, runBatch } = await setup();
+    const { teamId, campaignId } = data;
+    await db.campaign.update({
+      where: { id: campaignId },
+      data: { lastCursor: "z", lastSentAt: new Date() },
+    });
+    await updateCampaign(teamId, { campaignId, contactBookId: "b" });
+    await runBatch();
+    expect(queueEmail).toHaveBeenCalledOnce();
+  });
+
   it("stops the old worker if the audience changes before the first insert", async () => {
     const { data, runBatch } = await setup();
     const { teamId, campaignId } = data;
