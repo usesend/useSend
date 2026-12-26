@@ -132,7 +132,11 @@ describeIntegration("campaign audience changes", () => {
       where: { id: campaignId },
       data: { lastCursor: "z", lastSentAt: new Date() },
     });
-    await updateCampaign(teamId, { campaignId, contactBookId: "b" });
+    const updated = await updateCampaign(teamId, {
+      campaignId,
+      contactBookId: "b",
+    });
+    expect(updated).toMatchObject({ lastCursor: null, lastSentAt: null });
     await runBatch();
     expect(queueEmail).toHaveBeenCalledOnce();
   });
