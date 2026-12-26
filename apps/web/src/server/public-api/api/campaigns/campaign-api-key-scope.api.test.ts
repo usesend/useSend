@@ -49,6 +49,9 @@ vi.mock("~/server/service/campaign-service", () => mockCampaignService);
 vi.mock("~/server/service/domain-service", () => mockDomainService);
 
 import { getApp } from "~/server/public-api/hono";
+import { UnsendApiError } from "~/server/public-api/api-error";
+import scheduleCampaign from "~/server/public-api/api/campaigns/schedule-campaign";
+import resumeCampaign from "~/server/public-api/api/campaigns/resume-campaign";
 import getCampaign from "~/server/public-api/api/campaigns/get-campaign";
 import getCampaigns from "~/server/public-api/api/campaigns/get-campaigns";
 import pauseCampaignHandle from "~/server/public-api/api/campaigns/pause-campaign";
@@ -69,6 +72,8 @@ function request(path: string, init: RequestInit = {}) {
   getCampaign(app);
   getCampaigns(app);
   pauseCampaignHandle(app);
+  scheduleCampaign(app);
+  resumeCampaign(app);
   deleteCampaignHandle(app);
   createDomain(app);
   return app.request(`http://localhost/api${path}`, {
@@ -91,6 +96,27 @@ describe("campaign routes honour domain-restricted API keys", () => {
     mockDb.campaign.count.mockResolvedValue(0);
     mockCampaignService.pauseCampaign.mockResolvedValue({ ok: true });
   });
+
+  it.each(["schedule", "resume"] as const)(
+    "returns 400 and the campaign error for %s within the key's domain",
+    async (action) => {
+      setKeyDomain(5);
+      mockDb.campaign.findFirst.mockResolvedValue({ id: "camp_mine" });
+      const error = new UnsendApiError({
+        code: "BAD_REQUEST",
+        message: "This campaign has already been sent.",
+      });
+      mockCampaignService[`${action}Campaign`].mockRejectedValue(error);
+      const response = await request(`/v1/campaigns/camp_mine/${action}`, {
+        method: "POST",
+        body: "{}",
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: { code: "BAD_REQUEST", message: error.message },
+      });
+    },
+  );
 
   it("hides a campaign from another domain", async () => {
     setKeyDomain(5);

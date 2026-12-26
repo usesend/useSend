@@ -1,7 +1,11 @@
 import type { CampaignStatus, Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
+import { CAMPAIGN_AUDIENCE_LOCKED } from "~/lib/constants/campaign";
 import { db } from "~/server/db";
-import { guardHoldFor } from "~/server/service/campaign-service";
+import {
+  guardHoldFor,
+  lockCampaignAudience,
+} from "~/server/service/campaign-service";
 import { validateDomainFromEmail } from "~/server/service/domain-service";
 import { renderEmailContent } from "~/server/service/email-render-service";
 import { reviewHoldFor } from "~/server/service/guard-service";
@@ -68,6 +72,19 @@ async function requireCampaign(teamId: number, campaignId: string) {
   return campaign;
 }
 
+async function canChangeAudience(
+  client: Pick<Prisma.TransactionClient, "email">,
+  campaignId: string,
+  status: CampaignStatus,
+) {
+  if (status !== "SCHEDULED") return status === "DRAFT";
+  // The first email exists before the batch saves its cursor or SES reports sent.
+  return !(await client.email.findFirst({
+    where: { campaignId },
+    select: { id: true },
+  }));
+}
+
 export async function getCampaign(teamId: number, campaignId: string) {
   const campaign = await requireCampaign(teamId, campaignId);
   const guardHold = await guardHoldFor(campaign);
@@ -78,6 +95,7 @@ export async function getCampaign(teamId: number, campaignId: string) {
     : null;
   return {
     ...campaign,
+    canChangeAudience: await canChangeAudience(db, campaignId, campaign.status),
     contactBook,
     imageUploadSupported: isStorageConfigured(),
     guardHold,
@@ -131,7 +149,7 @@ async function saveCampaignChanges(
 ) {
   const { name, from, subject, previewText, content, contactBookId, replyTo } =
     input;
-  if (contactBookId) {
+  if (contactBookId !== undefined) {
     const contactBook = await db.contactBook.findUnique({
       where: { id: contactBookId, teamId },
     });
@@ -170,23 +188,46 @@ async function saveCampaignChanges(
     replyTo,
   ].some((value) => value !== undefined);
   const reviewHoldUntil = changesContent ? await reviewHoldFor(teamId) : null;
-  if (!reviewHoldUntil) {
+  if (!reviewHoldUntil && contactBookId === undefined) {
     return db.campaign.update({ where, data });
   }
 
   // Under the Team row lock the Guard's approval takes, decide from the
   // campaign's current state, so an approval can't slip in between.
   return db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${teamId} FOR UPDATE`;
-    const current = await tx.campaign.findUnique({
-      where,
-      select: { status: true },
-    });
+    if (reviewHoldUntil) {
+      await tx.$queryRaw`SELECT id FROM "Team" WHERE id = ${teamId} FOR UPDATE`;
+    }
+    const current =
+      contactBookId === undefined
+        ? await tx.campaign.findUnique({
+            where,
+            select: { status: true, contactBookId: true },
+          })
+        : await lockCampaignAudience(tx, teamId, campaignId);
+    if (!current) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Campaign not found" });
+    }
+    const switchingBooks =
+      contactBookId !== undefined && contactBookId !== current.contactBookId;
+    if (
+      switchingBooks &&
+      !(await canChangeAudience(tx, campaignId, current.status))
+    ) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: CAMPAIGN_AUDIENCE_LOCKED,
+      });
+    }
     const sending =
-      current?.status === "SCHEDULED" || current?.status === "RUNNING";
+      current.status === "SCHEDULED" || current.status === "RUNNING";
     return tx.campaign.update({
       where,
-      data: sending ? { ...data, reviewHoldUntil } : data,
+      data: {
+        ...data,
+        ...(switchingBooks ? { lastCursor: null, lastSentAt: null } : {}),
+        ...(sending && reviewHoldUntil ? { reviewHoldUntil } : {}),
+      },
     });
   });
 }
