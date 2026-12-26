@@ -1,5 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { escapeHtml, toPlainHtml } from "~/server/utils/email-content";
+import {
+  addCampaignPreview,
+  escapeHtml,
+  toPlainHtml,
+} from "~/server/utils/email-content";
+
+describe("addCampaignPreview", () => {
+  it("pads the unescaped preview length inside the hidden div", () => {
+    const html = addCampaignPreview("<body>Hello</body>", "<&>");
+    const padding = "\u00a0\u200c\u200b\u200d\u200e\u200f\ufeff".repeat(147);
+    expect(html).toContain(`>&lt;&amp;&gt;${padding}</div>Hello</body>`);
+  });
+
+  it.each([150, 151])(
+    "keeps a %i-character preview intact without padding",
+    (length) => {
+      const text = "a".repeat(length);
+      expect(addCampaignPreview("Hello", text)).toContain(
+        `>${text}</div>Hello`,
+      );
+    },
+  );
+
+  it("skips blank previews", () => {
+    expect(addCampaignPreview("Hello", "  ")).toBe("Hello");
+  });
+});
 
 describe("email-content utils", () => {
   it("escapes unsafe HTML characters", () => {
