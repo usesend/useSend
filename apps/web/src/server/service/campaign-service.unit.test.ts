@@ -195,6 +195,7 @@ const input = {
   },
   campaign: {
     id: "campaign_1",
+    contactBookId: "book_1",
     from: "sender@example.com",
     subject: "Hello",
     html: "<p>Hello</p>",
@@ -213,6 +214,7 @@ const input = {
 describe("recordCampaignContactFailure", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockTx.$queryRaw.mockResolvedValue([{ contactBookId: "book_1" }]);
   });
 
   it("marks an existing campaign email as failed and records the error", async () => {
@@ -1224,6 +1226,8 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
     mockDb.email.create.mockImplementation(async ({ data }: any) => ({
       id: `email_${data.contactId}`,
     }));
+    mockTx.$queryRaw.mockResolvedValue([{ ...progress, status: "RUNNING" }]);
+    mockTx.email.create.mockImplementation(mockDb.email.create);
     mockDb.campaignEmail.create.mockResolvedValue({});
     mockDb.campaign.update.mockResolvedValue({});
     mockQueueEmail.mockResolvedValue(undefined);

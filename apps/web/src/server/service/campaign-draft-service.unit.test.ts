@@ -9,6 +9,7 @@ import {
 import { validateDomainFromEmail } from "~/server/service/domain-service";
 
 const db = vi.hoisted(() => ({
+  $transaction: vi.fn(),
   campaign: {
     count: vi.fn(),
     findMany: vi.fn(),
@@ -21,6 +22,8 @@ const db = vi.hoisted(() => ({
 vi.mock("~/server/db", () => ({ db }));
 vi.mock("~/server/service/campaign-service", () => ({
   guardHoldFor: () => null,
+  lockCampaignAudience: (_tx: unknown, teamId: number, id: string) =>
+    db.campaign.findUnique({ where: { id, teamId } }),
 }));
 vi.mock("~/server/service/domain-service", () => ({
   validateDomainFromEmail: vi.fn(async () => ({ id: 3 })),
@@ -47,6 +50,8 @@ const draft = {
 
 describe("campaign drafts", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    db.$transaction.mockImplementation((fn) => fn(db));
     db.campaign.findUnique.mockImplementation(({ where }) =>
       where.id === draft.id && where.teamId === draft.teamId ? draft : null,
     );
@@ -68,6 +73,7 @@ describe("campaign drafts", () => {
     db.contactBook.findUnique.mockResolvedValue(null);
     await expect(getCampaign(1, draft.id)).resolves.toEqual({
       ...draft,
+      canChangeAudience: false,
       contactBook: null,
       imageUploadSupported: true,
       guardHold: null,
@@ -149,26 +155,20 @@ describe("campaign drafts", () => {
     });
   });
 
-  it("prevents moving a live cursor to another contact book", async () => {
-    db.contactBook.findUnique.mockResolvedValue({ id: "other_book" });
-    db.campaign.update.mockRejectedValueOnce(
-      Object.assign(new Error("No matching campaign"), { code: "P2025" }),
-    );
-    await expect(
-      updateCampaign(1, { campaignId: draft.id, contactBookId: "other_book" }),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(db.campaign.update).toHaveBeenCalledWith({
-      where: {
-        id: draft.id,
-        teamId: 1,
-        OR: [
-          { contactBookId: "other_book" },
-          { status: { in: ["DRAFT", "SCHEDULED"] }, lastCursor: null },
-        ],
-      },
-      data: expect.objectContaining({ contactBookId: "other_book" }),
-    });
-  });
+  it.each(["PAUSED", "RUNNING", "SENT"])(
+    "rejects audience changes while %s",
+    async (status) => {
+      db.contactBook.findUnique.mockResolvedValue({ id: "other_book" });
+      db.campaign.findUnique.mockResolvedValue({ ...draft, status });
+      await expect(
+        updateCampaign(1, {
+          campaignId: draft.id,
+          contactBookId: "other_book",
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(db.campaign.update).not.toHaveBeenCalled();
+    },
+  );
 
   it("copies the draft fields without sending state", async () => {
     await duplicateCampaign(1, draft.id);

@@ -1143,7 +1143,22 @@ export async function deleteCampaign(id: string, teamId: number) {
   return campaign;
 }
 
+// Serialize audience edits with the first email insert, including when a
+// pause and reschedule happen while the worker is preparing that email.
+export async function lockCampaignAudience(
+  tx: Prisma.TransactionClient,
+  teamId: number,
+  campaignId: string,
+) {
+  const [campaign] = await tx.$queryRaw<
+    Pick<Campaign, "status" | "contactBookId">[]
+  >`SELECT status, "contactBookId" FROM "Campaign"
+    WHERE id = ${campaignId} AND "teamId" = ${teamId} FOR UPDATE`;
+  return campaign;
+}
+
 type CampaignEmailJob = {
+  firstEmail: boolean;
   contact: Contact;
   campaign: Campaign;
   allowedVariables: string[];
@@ -1163,7 +1178,10 @@ type CampaignEmailJob = {
 
 type CampaignContactFailureInput = {
   contact: Pick<Contact, "id" | "email">;
-  campaign: Pick<Campaign, "id" | "from" | "subject" | "html" | "previewText">;
+  campaign: Pick<
+    Campaign,
+    "id" | "from" | "subject" | "html" | "previewText" | "contactBookId"
+  >;
   emailConfig: {
     replyTo?: string[];
     cc?: string[];
@@ -1216,6 +1234,12 @@ export async function recordCampaignContactFailure({
       if (existingEmail) {
         emailId = existingEmail.id;
       } else {
+        const current = await lockCampaignAudience(
+          tx,
+          emailConfig.teamId,
+          campaign.id,
+        );
+        if (current?.contactBookId !== campaign.contactBookId) return;
         const failedEmail = await tx.email.create({
           data: {
             to: [contact.email],
@@ -1264,6 +1288,24 @@ export async function recordCampaignContactFailure({
 
 async function processContactEmail(jobData: CampaignEmailJob) {
   const { contact, campaign, emailConfig, allowedVariables } = jobData;
+
+  async function createEmail(args: { data: Prisma.EmailUncheckedCreateInput }) {
+    if (!jobData.firstEmail) return db.email.create(args);
+    return db.$transaction(async (tx) => {
+      const current = await lockCampaignAudience(
+        tx,
+        campaign.teamId,
+        campaign.id,
+      );
+      if (
+        current?.status !== "RUNNING" ||
+        current.contactBookId !== campaign.contactBookId
+      ) {
+        return null;
+      }
+      return tx.email.create(args);
+    });
+  }
 
   const unsubscribeUrl = createUnsubUrl(contact.id, emailConfig.campaignId);
   const oneClickUnsubUrl = createOneClickUnsubUrl(
@@ -1323,7 +1365,7 @@ async function processContactEmail(jobData: CampaignEmailJob) {
       "Contact email is suppressed. Creating suppressed email record.",
     );
 
-    const email = await db.email.create({
+    const email = await createEmail({
       data: {
         to: toEmails,
         replyTo: emailConfig.replyTo,
@@ -1341,6 +1383,7 @@ async function processContactEmail(jobData: CampaignEmailJob) {
       },
     });
 
+    if (!email) return false;
     await db.emailEvent.create({
       data: {
         emailId: email.id,
@@ -1360,7 +1403,7 @@ async function processContactEmail(jobData: CampaignEmailJob) {
       },
     });
 
-    return;
+    return true;
   }
 
   // Log if any CC/BCC emails were filtered out
@@ -1389,7 +1432,7 @@ async function processContactEmail(jobData: CampaignEmailJob) {
   }
 
   // Create email with filtered recipients
-  const email = await db.email.create({
+  const email = await createEmail({
     data: {
       to: filteredToEmails,
       replyTo: emailConfig.replyTo,
@@ -1406,6 +1449,7 @@ async function processContactEmail(jobData: CampaignEmailJob) {
     },
   });
 
+  if (!email) return false;
   await db.campaignEmail.create({
     data: {
       campaignId: emailConfig.campaignId,
@@ -1422,6 +1466,7 @@ async function processContactEmail(jobData: CampaignEmailJob) {
     false,
     oneClickUnsubUrl,
   );
+  return true;
 }
 
 export async function updateCampaignAnalytics(
@@ -1630,6 +1675,7 @@ export class CampaignBatchService {
       // Stop between chunks on pause or reschedule, keeping progress even for
       // contacts already handled by an earlier attempt.
       let lastCursor = campaign.lastCursor;
+      let firstEmail = existingSet.size === 0;
       for (const [index, contact] of contacts.entries()) {
         if (
           index > 0 &&
@@ -1642,7 +1688,8 @@ export class CampaignBatchService {
         if (existingSet.has(contact.id)) continue;
 
         try {
-          await processContactEmail({
+          const processed = await processContactEmail({
+            firstEmail,
             contact,
             campaign,
             allowedVariables,
@@ -1659,6 +1706,8 @@ export class CampaignBatchService {
               region: domain.region,
             },
           });
+          if (!processed) return;
+          firstEmail = false;
         } catch (err) {
           logger.error(
             {

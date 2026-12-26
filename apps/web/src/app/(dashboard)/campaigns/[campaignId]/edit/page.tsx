@@ -44,6 +44,7 @@ import {
 import ScheduleCampaign from "../../schedule-campaign";
 import { useRouter } from "next/navigation";
 import {
+  CAMPAIGN_AUDIENCE_LOCKED,
   canScheduleCampaign,
   getCampaignEditorVariables,
 } from "~/lib/constants/campaign";
@@ -98,7 +99,10 @@ export default function EditCampaignPage({
 function CampaignEditor({
   campaign,
 }: {
-  campaign: Campaign & { imageUploadSupported: boolean };
+  campaign: Campaign & {
+    imageUploadSupported: boolean;
+    canChangeAudience: boolean;
+  };
 }) {
   const router = useRouter();
   const isApiCampaign = campaign.isApi;
@@ -395,9 +399,9 @@ function CampaignEditor({
                   ) : (
                     <Select
                       value={contactBookId ?? ""}
-                      disabled={isApiCampaign}
+                      disabled={isApiCampaign || !campaign.canChangeAudience}
                       onValueChange={(val) => {
-                        if (isApiCampaign) {
+                        if (isApiCampaign || !campaign.canChangeAudience) {
                           return;
                         }
                         // Update the campaign's contactBookId
@@ -407,7 +411,9 @@ function CampaignEditor({
                             contactBookId: val,
                           },
                           {
-                            onError: () => {
+                            onError: (error) => {
+                              toast.error(error.message);
+                              utils.campaign.getCampaign.invalidate();
                               setContactBookId(campaign.contactBookId);
                             },
                           },
@@ -415,7 +421,15 @@ function CampaignEditor({
                         setContactBookId(val);
                       }}
                     >
-                      <SelectTrigger className="w-[300px]">
+                      <SelectTrigger
+                        className="w-[300px]"
+                        aria-label="Contact book"
+                        aria-describedby={
+                          campaign.canChangeAudience
+                            ? undefined
+                            : "audience-hint"
+                        }
+                      >
                         {contactBook
                           ? `${contactBook.emoji} ${contactBook.name}`
                           : "Select a contact book"}
@@ -434,6 +448,14 @@ function CampaignEditor({
                     </Select>
                   )}
                 </div>
+                {!campaign.canChangeAudience && (
+                  <p
+                    id="audience-hint"
+                    className="ml-[88px] -mt-2 text-xs text-muted-foreground"
+                  >
+                    {CAMPAIGN_AUDIENCE_LOCKED}
+                  </p>
+                )}
               </AccordionContent>
             </div>
           </AccordionItem>
