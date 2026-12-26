@@ -99,6 +99,7 @@ vi.mock("~/server/db", () => ({
 vi.mock("~/env", () => ({
   env: {
     NEXTAUTH_SECRET: "test-secret",
+    NEXTAUTH_URL: "https://example.test",
   },
 }));
 
@@ -244,6 +245,7 @@ describe("recordCampaignContactFailure", () => {
 
     await recordCampaignContactFailure(input);
 
+    expect(mockTx.email.create.mock.calls[0]?.[0].data.text).toBeUndefined();
     expect(mockTx.email.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         to: ["alice@example.com"],
@@ -526,6 +528,20 @@ describe("scheduleCampaign", () => {
       expect(mockQueueGetJob).not.toHaveBeenCalled();
     },
   );
+
+  it("still schedules HTML with an unsubscribe marker in visible text", async () => {
+    const html = "<p>Unsubscribe: {{usesend_unsubscribe_url}}</p>";
+    mockDb.campaign.findUnique.mockResolvedValue({
+      ...(await mockDb.campaign.findUnique()),
+      html,
+    });
+    await scheduleCampaign(input);
+    expect(mockTx.campaign.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "SCHEDULED" }),
+      }),
+    );
+  });
 
   it("saves rendered HTML only in the conditional schedule write", async () => {
     mockDb.campaign.findUnique.mockResolvedValue({
@@ -1231,6 +1247,40 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
     mockDb.campaignEmail.create.mockResolvedValue({});
     mockDb.campaign.update.mockResolvedValue({});
     mockQueueEmail.mockResolvedValue(undefined);
+  });
+
+  it("queues personalized HTML with a hidden preview and no plain-text override", async () => {
+    mockDb.campaign.findUnique.mockResolvedValue({
+      ...(await mockDb.campaign.findUnique()),
+      previewText: "News for {{firstName}} <img> & more",
+      html: '<p>Hello {{firstName}}</p><a href="{{usesend_unsubscribe_url}}">Unsubscribe</a>',
+    });
+    mockDb.contact.findMany.mockResolvedValue([
+      { ...contacts[1], firstName: "Ada" },
+    ]);
+
+    await capturedBatchHandler.handler({
+      data: { campaignId: "campaign_1", teamId: 7 },
+    });
+
+    const { html, text } = mockDb.email.create.mock.calls[0]![0].data;
+    expect(text).toBeUndefined();
+    expect(html).toMatch(/^<div data-usesend-preview=.*display:none/);
+    expect(html).toContain(
+      "News for Ada &lt;img&gt; &amp; more</div><p>Hello Ada</p>",
+    );
+    expect(html).toContain(
+      'href="https://example.test/unsubscribe?id=contact_2-campaign_1&hash=',
+    );
+    expect(mockQueueEmail).toHaveBeenCalledWith(
+      "email_contact_2",
+      7,
+      "us-east-1",
+      false,
+      expect.stringContaining(
+        "/api/unsubscribe-oneclick?id=contact_2-campaign_1&hash=",
+      ),
+    );
   });
 
   it.each(["SENT", "PAUSED", "DRAFT"])(

@@ -5,6 +5,7 @@ import {
 } from "~/server/service/email-render-service";
 import { db } from "../db";
 import { createHash } from "crypto";
+import { addCampaignPreview } from "~/server/utils/email-content";
 import { createUnsubscribeUrl } from "~/server/utils/unsubscribe-link";
 import { isIP } from "node:net";
 import { env } from "~/env";
@@ -1172,7 +1173,6 @@ type CampaignEmailJob = {
     bcc?: string[];
     teamId: number;
     campaignId: string;
-    previewText?: string;
     domainId: number;
     region: string;
   };
@@ -1182,7 +1182,7 @@ type CampaignContactFailureInput = {
   contact: Pick<Contact, "id" | "email">;
   campaign: Pick<
     Campaign,
-    "id" | "from" | "subject" | "html" | "previewText" | "contactBookId"
+    "id" | "from" | "subject" | "html" | "contactBookId"
   >;
   emailConfig: {
     replyTo?: string[];
@@ -1251,7 +1251,6 @@ export async function recordCampaignContactFailure({
             from: campaign.from,
             subject: campaign.subject,
             html: campaign.html,
-            text: campaign.previewText,
             teamId: emailConfig.teamId,
             campaignId: campaign.id,
             contactId: contact.id,
@@ -1344,12 +1343,18 @@ async function processContactEmail(jobData: CampaignEmailJob) {
   // Check if the contact's email (TO recipient) is suppressed
   const isContactSuppressed = filteredToEmails.length === 0;
 
-  const html = await renderCampaignHtmlForContact({
+  const renderedHtml = await renderCampaignHtmlForContact({
     campaign,
     contact,
     unsubscribeUrl,
     allowedVariables,
   });
+  const html = addCampaignPreview(
+    renderedHtml,
+    campaign.previewText
+      ? replaceContactVariables(campaign.previewText, contact, allowedVariables)
+      : undefined,
+  );
   const subject = replaceContactVariables(
     emailConfig.subject,
     contact,
@@ -1376,7 +1381,6 @@ async function processContactEmail(jobData: CampaignEmailJob) {
         from: emailConfig.from,
         subject,
         html,
-        text: emailConfig.previewText,
         teamId: emailConfig.teamId,
         campaignId: emailConfig.campaignId,
         contactId: contact.id,
@@ -1443,7 +1447,6 @@ async function processContactEmail(jobData: CampaignEmailJob) {
       from: emailConfig.from,
       subject,
       html,
-      text: emailConfig.previewText,
       teamId: emailConfig.teamId,
       campaignId: emailConfig.campaignId,
       contactId: contact.id,
@@ -1703,7 +1706,6 @@ export class CampaignBatchService {
               bcc: Array.isArray(campaign.bcc) ? campaign.bcc : [],
               teamId: campaign.teamId,
               campaignId: campaign.id,
-              previewText: campaign.previewText ?? undefined,
               domainId: domain.id,
               region: domain.region,
             },
