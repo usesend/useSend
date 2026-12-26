@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Processor } from "bullmq";
+import { addCampaignPreview } from "~/server/utils/email-content";
 
 const {
   mockDb,
@@ -290,7 +291,11 @@ describe("EmailQueueService send retries", () => {
     async (text) => {
       const url =
         "https://example.test/unsubscribe?id=contact-campaign&hash=abc";
-      const html = `<body><div data-usesend-preview="">Inbox preview</div><p>Hello Ada</p><p>Here is your update.</p><a href="${url}">Unsubscribe</a></body>`;
+      const html = addCampaignPreview(
+        `<body><p>Hello Ada</p><p>Here is your update.</p><a href="${url}">Unsubscribe</a></body>`,
+        "Inbox preview",
+      );
+      expect(html).toMatch(/^<body><div data-usesend-preview/);
       mockDb.email.findUnique.mockResolvedValue({
         ...email,
         campaignId: "campaign",
@@ -314,6 +319,26 @@ describe("EmailQueueService send retries", () => {
       });
     },
   );
+
+  it("omits remote and inline images while keeping the unsubscribe href in campaign text", async () => {
+    const url = "https://example.test/unsubscribe?id=contact-campaign&hash=abc";
+    const html = `<p>Weekly news</p>
+      <img src="https://example.test/banner.png" alt="Banner">
+      <img src="data:image/png;base64,QUJDRA==" alt="Logo">
+      <a href="${url}">Unsubscribe</a>`;
+    mockDb.email.findUnique.mockResolvedValue({
+      ...email,
+      campaignId: "campaign",
+      html,
+      text: null,
+    });
+    await process({ attemptsMade: 0, attempts: 3 });
+    const sent = mockSendRawEmail.mock.calls[0]![0];
+    expect(sent.html).toBe(html);
+    expect(sent.text).toContain("Weekly news");
+    expect(sent.text).toContain(url);
+    expect(sent.text).not.toMatch(/banner|logo|data:image|base64|QUJDRA==/i);
+  });
 
   it("preserves explicit transactional text", async () => {
     mockDb.email.findUnique.mockResolvedValue({

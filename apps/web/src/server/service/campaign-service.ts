@@ -1,11 +1,11 @@
 import {
-  inspectCampaignHtml,
-  prepareCampaignDelivery,
+  campaignHasUnsubscribePlaceholder,
   renderEmailContent,
   replaceUnsubscribePlaceholders,
 } from "~/server/service/email-render-service";
 import { db } from "../db";
 import { createHash } from "crypto";
+import { addCampaignPreview } from "~/server/utils/email-content";
 import { createUnsubscribeUrl } from "~/server/utils/unsubscribe-link";
 import { isIP } from "node:net";
 import { env } from "~/env";
@@ -124,11 +124,7 @@ async function renderCampaignHtmlForContact({
         ),
       };
 
-      const html = await renderEmailContent(campaign.content, {
-        variables,
-        unsubscribeUrl,
-      });
-      return replaceUnsubscribePlaceholders(html, unsubscribeUrl);
+      return renderEmailContent(campaign.content, { variables, unsubscribeUrl });
     } catch (error) {
       logger.error(
         {
@@ -188,11 +184,9 @@ export async function createCampaignFromApi({
     });
   }
 
-  const sanitizedHtml = html?.trim();
-  let campaignHtml = sanitizedHtml;
   if (content) {
     try {
-      campaignHtml = await renderEmailContent(content);
+      JSON.parse(content);
     } catch (error) {
       logger.error(
         { teamId, errorName: error instanceof Error ? error.name : "UnknownError" },
@@ -237,7 +231,15 @@ export async function createCampaignFromApi({
     domain = await validateDomainFromEmail(from, teamId);
   }
 
-  if (!campaignHtml || !inspectCampaignHtml(campaignHtml).hasUnsubscribeLink) {
+  const sanitizedHtml = html?.trim();
+  const sanitizedContent = content ?? null;
+
+  const unsubPlaceholderFound = campaignHasUnsubscribePlaceholder(
+    sanitizedContent,
+    sanitizedHtml,
+  );
+
+  if (!unsubPlaceholderFound) {
     throw new UnsendApiError({
       code: "BAD_REQUEST",
       message: "Campaign must include an unsubscribe link before sending",
@@ -251,7 +253,7 @@ export async function createCampaignFromApi({
       subject,
       isApi: true,
       ...(previewText !== undefined ? { previewText } : {}),
-      content: content ?? null,
+      content: sanitizedContent,
       ...(sanitizedHtml && sanitizedHtml.length > 0
         ? { html: sanitizedHtml }
         : {}),
@@ -376,7 +378,12 @@ export async function sendCampaign(id: string) {
     throw new Error("No HTML content for campaign");
   }
 
-  if (!inspectCampaignHtml(html).hasUnsubscribeLink) {
+  const unsubPlaceholderFound = campaignHasUnsubscribePlaceholder(
+    campaign.content,
+    html,
+  );
+
+  if (!unsubPlaceholderFound) {
     throw new Error("Campaign must include an unsubscribe link before sending");
   }
 
@@ -454,7 +461,11 @@ export async function scheduleCampaign({
     });
   }
 
-  if (!inspectCampaignHtml(html).hasUnsubscribeLink) {
+  const unsubPlaceholderFound = campaignHasUnsubscribePlaceholder(
+    campaign.content,
+    html,
+  );
+  if (!unsubPlaceholderFound) {
     throw new UnsendApiError({
       code: "BAD_REQUEST",
       message: "Campaign must include an unsubscribe link before scheduling",
@@ -1338,9 +1349,8 @@ async function processContactEmail(jobData: CampaignEmailJob) {
     unsubscribeUrl,
     allowedVariables,
   });
-  const html = prepareCampaignDelivery(
+  const html = addCampaignPreview(
     renderedHtml,
-    unsubscribeUrl,
     campaign.previewText
       ? replaceContactVariables(campaign.previewText, contact, allowedVariables)
       : undefined,

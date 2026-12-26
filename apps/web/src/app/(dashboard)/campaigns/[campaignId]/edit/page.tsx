@@ -464,9 +464,8 @@ function CampaignEditor({
         {!campaign.content && campaign.html ? (
           <div className="mx-auto w-[700px]">
             <p className="mb-4 text-center text-sm text-muted-foreground">
-              {isApiCampaign
-                ? "Read-only HTML preview. Update this campaign via the API."
-                : "Read-only HTML preview. You can edit the campaign details above."}
+              Read-only HTML preview. To edit visually, recreate this campaign
+              in the editor.
             </p>
             <iframe
               className="min-h-[600px] w-full rounded-lg border bg-white"
@@ -478,8 +477,7 @@ function CampaignEditor({
           </div>
         ) : isApiCampaign ? (
           <p className="text-sm text-center text-muted-foreground">
-            Email created from API. Campaign content can only be updated via
-            API.
+            This campaign was created via the API and is read-only here.
           </p>
         ) : (
           <div className=" rounded-lg bg-gray-50 w-[700px] mx-auto p-10">

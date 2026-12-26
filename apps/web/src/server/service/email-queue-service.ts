@@ -18,7 +18,10 @@ import {
 // Notifications about limits are handled inside LimitService.
 
 const campaignHtmlToText = compile({
-  selectors: [{ selector: "div[data-usesend-preview]", format: "skip" }],
+  selectors: [
+    { selector: "div[data-usesend-preview]", format: "skip" },
+    { selector: "img", format: "skip" },
+  ],
 });
 
 type QueueEmailJob = TeamJob<{
