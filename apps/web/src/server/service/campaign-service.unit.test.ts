@@ -99,6 +99,7 @@ vi.mock("~/server/db", () => ({
 vi.mock("~/env", () => ({
   env: {
     NEXTAUTH_SECRET: "test-secret",
+    NEXTAUTH_URL: "https://example.test",
   },
 }));
 
@@ -174,6 +175,7 @@ vi.mock("~/server/logger/log", () => ({
 
 import {
   CampaignBatchService,
+  createCampaignFromApi,
   recordCampaignContactFailure,
   adminReleaseCampaign,
   campaignOnHoldEmail,
@@ -211,6 +213,21 @@ const input = {
   error: new Error("Queue for region ap-southeast-2 not found"),
 };
 
+it("checks the rendered API campaign even when the backup HTML has a link", async () => {
+  mockDb.contactBook.findUnique.mockResolvedValue({ id: "book_1" });
+  await expect(
+    createCampaignFromApi({
+      teamId: 7,
+      name: "News",
+      from: "news@example.com",
+      subject: "News",
+      contactBookId: "book_1",
+      content: JSON.stringify({ type: "doc", content: [] }),
+      html: '<a href="{{usesend_unsubscribe_url}}">Unsubscribe</a>',
+    }),
+  ).rejects.toThrow("unsubscribe link");
+});
+
 describe("recordCampaignContactFailure", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -244,6 +261,7 @@ describe("recordCampaignContactFailure", () => {
 
     await recordCampaignContactFailure(input);
 
+    expect(mockTx.email.create.mock.calls[0]?.[0].data.text).toBeUndefined();
     expect(mockTx.email.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         to: ["alice@example.com"],
@@ -527,6 +545,18 @@ describe("scheduleCampaign", () => {
     },
   );
 
+  it.each([
+    '<a href="#">Unsubscribe</a><!-- {{usesend_unsubscribe_url}} -->',
+    '<a href="https://example.test/?next={{unsend_unsubscribe_url}}">Off</a>',
+  ])("rejects an unusable unsubscribe destination: %s", async (html) => {
+    mockDb.campaign.findUnique.mockResolvedValue({
+      ...(await mockDb.campaign.findUnique()),
+      html,
+    });
+    await expect(scheduleCampaign(input)).rejects.toThrow("unsubscribe link");
+    expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
+  });
+
   it("saves rendered HTML only in the conditional schedule write", async () => {
     mockDb.campaign.findUnique.mockResolvedValue({
       ...(await mockDb.campaign.findUnique()),
@@ -535,7 +565,15 @@ describe("scheduleCampaign", () => {
         content: [
           {
             type: "paragraph",
-            content: [{ type: "text", text: "Latest {{usesend_unsubscribe_url}}" }],
+            content: [
+              {
+                type: "text",
+                text: "Latest",
+                marks: [
+                  { type: "link", attrs: { href: "{{usesend_unsubscribe_url}}" } },
+                ],
+              },
+            ],
           },
         ],
       }),
@@ -1207,7 +1245,7 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
       scheduledAt: null,
       batchSize: 500,
       content: null,
-      html: "<p>Hello</p>",
+      html: '<p>Hello</p><a href="{{usesend_unsubscribe_url}}">Unsubscribe</a>',
       from: "news@example.com",
       subject: "Hello",
       replyTo: [],
@@ -1231,6 +1269,80 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
     mockDb.campaignEmail.create.mockResolvedValue({});
     mockDb.campaign.update.mockResolvedValue({});
     mockQueueEmail.mockResolvedValue(undefined);
+  });
+
+  it.each(["html", "editor"])(
+    "keeps the preview hidden and queues personalized %s with signed links",
+    async (source) => {
+      const href = "{{ UNSEND_UNSUBSCRIBE_URL }}";
+      mockDb.campaign.findUnique.mockResolvedValue({
+        ...(await mockDb.campaign.findUnique()),
+        previewText: "News for {{firstName}} <img> & more",
+        html: `<p>Hello {{firstName}}</p><a href="${href}">Unsubscribe</a>`,
+        content:
+          source === "editor"
+            ? JSON.stringify({
+                type: "doc",
+                content: [
+                  {
+                    type: "paragraph",
+                    content: [
+                      { type: "text", text: "Hello " },
+                      { type: "variable", attrs: { id: "firstName" } },
+                      {
+                        type: "text",
+                        text: "Unsubscribe",
+                        marks: [{ type: "link", attrs: { href } }],
+                      },
+                    ],
+                  },
+                ],
+              })
+            : null,
+      });
+      mockDb.contact.findMany.mockResolvedValue([
+        { ...contacts[1], firstName: "Ada" },
+      ]);
+
+      await capturedBatchHandler.handler({
+        data: { campaignId: "campaign_1", teamId: 7 },
+      });
+
+      const { html, text } = mockDb.email.create.mock.calls[0]![0].data;
+      expect(text).toBeUndefined();
+      expect(html).toContain("News for Ada &lt;img&gt; &amp; more</div>");
+      expect(html).toMatch(/display:none/);
+      expect(html).toMatch(
+        source === "editor"
+          ? /<body[^>]*><div data-usesend-preview/
+          : /^<div data-usesend-preview/,
+      );
+      expect(html.split("</div>")[1]).toContain("Ada");
+      expect(html).toMatch(
+        /href="https:\/\/example\.test\/unsubscribe\?id=contact_2-campaign_1&(?:amp;)?hash=[a-f0-9]{64}"/,
+      );
+      expect(mockQueueEmail).toHaveBeenCalledWith(
+        "email_contact_2",
+        7,
+        "us-east-1",
+        false,
+        expect.stringContaining(
+          "/api/unsubscribe-oneclick?id=contact_2-campaign_1&hash=",
+        ),
+      );
+    },
+  );
+
+  it("does not queue a campaign edited to remove its unsubscribe link", async () => {
+    mockDb.campaign.findUnique.mockResolvedValue({
+      ...(await mockDb.campaign.findUnique()),
+      html: '<a href="#">Unsubscribe</a>',
+    });
+    await capturedBatchHandler.handler({
+      data: { campaignId: "campaign_1", teamId: 7 },
+    });
+    expect(mockCheckSuppressions).toHaveBeenCalled();
+    expect(mockQueueEmail).not.toHaveBeenCalled();
   });
 
   it.each(["SENT", "PAUSED", "DRAFT"])(

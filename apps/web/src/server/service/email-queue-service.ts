@@ -1,7 +1,7 @@
 import { Queue, UnrecoverableError, Worker } from "bullmq";
 import { env } from "~/env";
 import { EmailAttachment } from "~/types";
-import { convert as htmlToText } from "html-to-text";
+import { compile } from "html-to-text";
 import { getConfigurationSetName } from "~/utils/ses-utils";
 import { db } from "../db";
 import { sendRawEmail } from "../aws/ses";
@@ -16,6 +16,10 @@ import {
   replaceContactVariables,
 } from "../utils/contact-variable-replacement";
 // Notifications about limits are handled inside LimitService.
+
+const campaignHtmlToText = compile({
+  selectors: [{ selector: "div[data-usesend-preview]", format: "skip" }],
+});
 
 type QueueEmailJob = TeamJob<{
   emailId: string;
@@ -424,11 +428,9 @@ async function executeEmail(job: QueueEmailJob) {
   const html = content ? content.html : (email.html ?? undefined);
   const text = content
     ? content.text
-    : email.text
-      ? email.text
-      : email.campaignId && email.html
-        ? htmlToText(email.html)
-        : undefined;
+    : email.campaignId && email.html
+      ? campaignHtmlToText(email.html)
+      : email.text || undefined;
   let subject = email.subject;
 
   if (email.campaignId && email.contactId && subject.includes("{{")) {

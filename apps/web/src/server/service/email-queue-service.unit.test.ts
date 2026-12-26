@@ -285,6 +285,47 @@ describe("EmailQueueService send retries", () => {
     });
   });
 
+  it.each([null, "Old queued preview"])(
+    "sends and stores full campaign text even when the queued text is %s",
+    async (text) => {
+      const url =
+        "https://example.test/unsubscribe?id=contact-campaign&hash=abc";
+      const html = `<body><div data-usesend-preview="">Inbox preview</div><p>Hello Ada</p><p>Here is your update.</p><a href="${url}">Unsubscribe</a></body>`;
+      mockDb.email.findUnique.mockResolvedValue({
+        ...email,
+        campaignId: "campaign",
+        contactId: "contact",
+        html,
+        text,
+      });
+      mockSendRawEmail.mockResolvedValueOnce("ses-message-id");
+
+      await process({ attemptsMade: 0, attempts: 3 });
+
+      const sent = mockSendRawEmail.mock.calls[0]![0];
+      expect(sent.html).toBe(html);
+      expect(sent.text).toContain("Hello Ada");
+      expect(sent.text).toContain("Here is your update.");
+      expect(sent.text).toContain(url);
+      expect(sent.text).not.toContain("preview");
+      expect(mockDb.email.update).toHaveBeenCalledWith({
+        where: { id: email.id },
+        data: expect.objectContaining({ text: sent.text }),
+      });
+    },
+  );
+
+  it("preserves explicit transactional text", async () => {
+    mockDb.email.findUnique.mockResolvedValue({
+      ...email,
+      text: "Custom copy",
+    });
+    await process({ attemptsMade: 0, attempts: 3 });
+    expect(mockSendRawEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Custom copy", html: email.html }),
+    );
+  });
+
   it("records the SES message id on a successful send", async () => {
     mockSendRawEmail.mockResolvedValueOnce("ses-message-id");
 

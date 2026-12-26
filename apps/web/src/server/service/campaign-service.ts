@@ -1,5 +1,6 @@
 import {
-  campaignHasUnsubscribePlaceholder,
+  inspectCampaignHtml,
+  prepareCampaignDelivery,
   renderEmailContent,
   replaceUnsubscribePlaceholders,
 } from "~/server/service/email-render-service";
@@ -123,7 +124,11 @@ async function renderCampaignHtmlForContact({
         ),
       };
 
-      return renderEmailContent(campaign.content, { variables, unsubscribeUrl });
+      const html = await renderEmailContent(campaign.content, {
+        variables,
+        unsubscribeUrl,
+      });
+      return replaceUnsubscribePlaceholders(html, unsubscribeUrl);
     } catch (error) {
       logger.error(
         {
@@ -183,9 +188,11 @@ export async function createCampaignFromApi({
     });
   }
 
+  const sanitizedHtml = html?.trim();
+  let campaignHtml = sanitizedHtml;
   if (content) {
     try {
-      JSON.parse(content);
+      campaignHtml = await renderEmailContent(content);
     } catch (error) {
       logger.error(
         { teamId, errorName: error instanceof Error ? error.name : "UnknownError" },
@@ -230,15 +237,7 @@ export async function createCampaignFromApi({
     domain = await validateDomainFromEmail(from, teamId);
   }
 
-  const sanitizedHtml = html?.trim();
-  const sanitizedContent = content ?? null;
-
-  const unsubPlaceholderFound = campaignHasUnsubscribePlaceholder(
-    sanitizedContent,
-    sanitizedHtml,
-  );
-
-  if (!unsubPlaceholderFound) {
+  if (!campaignHtml || !inspectCampaignHtml(campaignHtml).hasUnsubscribeLink) {
     throw new UnsendApiError({
       code: "BAD_REQUEST",
       message: "Campaign must include an unsubscribe link before sending",
@@ -252,7 +251,7 @@ export async function createCampaignFromApi({
       subject,
       isApi: true,
       ...(previewText !== undefined ? { previewText } : {}),
-      content: sanitizedContent,
+      content: content ?? null,
       ...(sanitizedHtml && sanitizedHtml.length > 0
         ? { html: sanitizedHtml }
         : {}),
@@ -377,12 +376,7 @@ export async function sendCampaign(id: string) {
     throw new Error("No HTML content for campaign");
   }
 
-  const unsubPlaceholderFound = campaignHasUnsubscribePlaceholder(
-    campaign.content,
-    html,
-  );
-
-  if (!unsubPlaceholderFound) {
+  if (!inspectCampaignHtml(html).hasUnsubscribeLink) {
     throw new Error("Campaign must include an unsubscribe link before sending");
   }
 
@@ -460,11 +454,7 @@ export async function scheduleCampaign({
     });
   }
 
-  const unsubPlaceholderFound = campaignHasUnsubscribePlaceholder(
-    campaign.content,
-    html,
-  );
-  if (!unsubPlaceholderFound) {
+  if (!inspectCampaignHtml(html).hasUnsubscribeLink) {
     throw new UnsendApiError({
       code: "BAD_REQUEST",
       message: "Campaign must include an unsubscribe link before scheduling",
@@ -1172,7 +1162,6 @@ type CampaignEmailJob = {
     bcc?: string[];
     teamId: number;
     campaignId: string;
-    previewText?: string;
     domainId: number;
     region: string;
   };
@@ -1182,7 +1171,7 @@ type CampaignContactFailureInput = {
   contact: Pick<Contact, "id" | "email">;
   campaign: Pick<
     Campaign,
-    "id" | "from" | "subject" | "html" | "previewText" | "contactBookId"
+    "id" | "from" | "subject" | "html" | "contactBookId"
   >;
   emailConfig: {
     replyTo?: string[];
@@ -1251,7 +1240,6 @@ export async function recordCampaignContactFailure({
             from: campaign.from,
             subject: campaign.subject,
             html: campaign.html,
-            text: campaign.previewText,
             teamId: emailConfig.teamId,
             campaignId: campaign.id,
             contactId: contact.id,
@@ -1344,12 +1332,19 @@ async function processContactEmail(jobData: CampaignEmailJob) {
   // Check if the contact's email (TO recipient) is suppressed
   const isContactSuppressed = filteredToEmails.length === 0;
 
-  const html = await renderCampaignHtmlForContact({
+  const renderedHtml = await renderCampaignHtmlForContact({
     campaign,
     contact,
     unsubscribeUrl,
     allowedVariables,
   });
+  const html = prepareCampaignDelivery(
+    renderedHtml,
+    unsubscribeUrl,
+    campaign.previewText
+      ? replaceContactVariables(campaign.previewText, contact, allowedVariables)
+      : undefined,
+  );
   const subject = replaceContactVariables(
     emailConfig.subject,
     contact,
@@ -1376,7 +1371,6 @@ async function processContactEmail(jobData: CampaignEmailJob) {
         from: emailConfig.from,
         subject,
         html,
-        text: emailConfig.previewText,
         teamId: emailConfig.teamId,
         campaignId: emailConfig.campaignId,
         contactId: contact.id,
@@ -1443,7 +1437,6 @@ async function processContactEmail(jobData: CampaignEmailJob) {
       from: emailConfig.from,
       subject,
       html,
-      text: emailConfig.previewText,
       teamId: emailConfig.teamId,
       campaignId: emailConfig.campaignId,
       contactId: contact.id,
@@ -1703,7 +1696,6 @@ export class CampaignBatchService {
               bcc: Array.isArray(campaign.bcc) ? campaign.bcc : [],
               teamId: campaign.teamId,
               campaignId: campaign.id,
-              previewText: campaign.previewText ?? undefined,
               domainId: domain.id,
               region: domain.region,
             },

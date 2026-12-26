@@ -1,5 +1,7 @@
 import { EmailRenderer } from "@usesend/email-editor/src/renderer";
+import { Parser } from "htmlparser2";
 import { getCampaignUnsubscribeVariableValues } from "~/lib/constants/campaign";
+import { escapeHtml } from "~/server/utils/email-content";
 import {
   createCaseInsensitiveVariableValues,
   replaceContactVariables,
@@ -19,18 +21,53 @@ const unsubscribePatterns = unsubscribeTokens.map((placeholder) => {
   return new RegExp(`\\{\\{\\s*${inner}\\s*\\}}`, "i");
 });
 
-export function campaignHasUnsubscribePlaceholder(
-  ...sources: Array<string | null | undefined>
-) {
-  return unsubscribePatterns.some((regex) =>
-    sources.some((source) => (source ? regex.test(source) : false)),
-  );
-}
+const unsubscribeTargets = unsubscribePatterns.map(
+  (pattern) => new RegExp(`^${pattern.source}$`, "i"),
+);
 
 export function replaceUnsubscribePlaceholders(html: string, url: string) {
   return unsubscribePatterns.reduce((acc, regex) => {
     return acc.replace(new RegExp(regex.source, "gi"), url);
   }, html);
+}
+
+// Parse at source offsets so the sender's markup and conditional comments survive.
+export function inspectCampaignHtml(html: string, unsubscribeUrl?: string) {
+  let bodyStart = 0;
+  let hasUnsubscribeLink = false;
+  const parser = new Parser({
+    onopentag(name, { href }) {
+      if (name === "body" && !bodyStart) bodyStart = parser.endIndex + 1;
+      if (name !== "a" || !href) return;
+      const target = href.trim();
+      if (
+        unsubscribeUrl
+          ? target === unsubscribeUrl
+          : unsubscribeTargets.some((pattern) => pattern.test(target))
+      ) {
+        hasUnsubscribeLink = true;
+      }
+    },
+  });
+  parser.end(html);
+  return { bodyStart, hasUnsubscribeLink };
+}
+
+export function prepareCampaignDelivery(
+  html: string,
+  unsubscribeUrl: string,
+  previewText?: string,
+) {
+  const { bodyStart, hasUnsubscribeLink } = inspectCampaignHtml(
+    html,
+    unsubscribeUrl,
+  );
+  if (!hasUnsubscribeLink) {
+    throw new Error("Campaign must include an unsubscribe link before sending");
+  }
+  if (!previewText?.trim()) return html;
+  const preview = `<div data-usesend-preview="" style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${escapeHtml(previewText)}</div>`;
+  return html.slice(0, bodyStart) + preview + html.slice(bodyStart);
 }
 
 export function renderEmailContent(
