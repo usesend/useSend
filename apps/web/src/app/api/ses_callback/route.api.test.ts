@@ -1,4 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST } from "~/app/api/ses_callback/route";
+import {
+  AWS_SIGNED_SNS_MESSAGES,
+  AWS_SNS_SIGNING_CERT,
+} from "~/test/fixtures/aws-sns-signed-messages";
+import { BOUNCE_CERT, signedBounce } from "~/test/fixtures/sns-signed-bounce";
+import type { SnsNotificationMessage } from "~/types/aws-types";
 
 const {
   state,
@@ -16,6 +23,7 @@ const {
   },
   mockEnv: {
     NODE_ENV: "test",
+    NEXT_PUBLIC_IS_CLOUD: true,
     SNS_SIGNATURE_VERIFICATION: "enforce",
     AWS_SNS_ENDPOINT: undefined as string | undefined,
   },
@@ -65,13 +73,6 @@ vi.mock("~/server/aws/sns-message-validator", async (importOriginal) => {
   };
 });
 
-import { POST } from "~/app/api/ses_callback/route";
-import {
-  AWS_SIGNED_SNS_MESSAGES,
-  AWS_SNS_SIGNING_CERT,
-} from "~/test/fixtures/aws-sns-signed-messages";
-import type { SnsNotificationMessage } from "~/types/aws-types";
-
 const TOPIC_ARN = "arn:aws:sns:us-east-1:123456789012:my-topic";
 
 function postRequest(body: unknown) {
@@ -105,14 +106,62 @@ beforeEach(() => {
   state.signatureValid = false;
   state.subscribeUrlTrusted = false;
   state.useRealValidator = false;
+  mockEnv.NODE_ENV = "test";
+  mockEnv.NEXT_PUBLIC_IS_CLOUD = true;
   mockEnv.SNS_SIGNATURE_VERIFICATION = "enforce";
   mockEnv.AWS_SNS_ENDPOINT = undefined;
+  mockLogger.warn.mockClear();
   mockLogger.error.mockClear();
   mockQueue.mockClear();
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("ses_callback route", () => {
-  it("rejects a forged notification with an invalid signature", async () => {
+  it.each(["1", "2"] as const)(
+    "queues a signed v%s bounce without warning",
+    async (version) => {
+      state.useRealValidator = true;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(BOUNCE_CERT)),
+      );
+      const message = signedBounce(version);
+      const response = await postRequest(message);
+
+      expect(response.status).toBe(200);
+      expect(mockQueue).toHaveBeenCalledWith({
+        event: JSON.parse(message.Message),
+        messageId: message.MessageId,
+      });
+      expect(mockLogger.warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("warns but queues a tampered bounce during cloud monitoring", async () => {
+    state.useRealValidator = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(BOUNCE_CERT)),
+    );
+    const message = signedBounce("2");
+    const response = await postRequest({
+      ...message,
+      Message: message.Message.replace("Permanent", "Transient"),
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      { TopicArn: TOPIC_ARN, Type: "Notification" },
+      "[WARN] sns signature invalid",
+    );
+    expect(mockQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a forged notification when self-hosted enforcement is on", async () => {
+    mockEnv.NEXT_PUBLIC_IS_CLOUD = false;
     const response = await postRequest(forgedNotification());
 
     expect(response.status).toBe(401);
@@ -159,8 +208,6 @@ describe("ses_callback route", () => {
 
     expect(response.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
-
-    vi.unstubAllGlobals();
   });
 
   it("confirms a subscription with a trusted SubscribeURL", async () => {
@@ -181,8 +228,6 @@ describe("ses_callback route", () => {
     await expect(response.json()).resolves.toEqual({ data: "Success" });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(mockInvalidateCache).toHaveBeenCalledTimes(1);
-
-    vi.unstubAllGlobals();
   });
 
   describe("custom SNS endpoint (emulators)", () => {
@@ -194,6 +239,7 @@ describe("ses_callback route", () => {
     });
 
     it("confirms the emulator's SubscribeURL in log-only mode", async () => {
+      mockEnv.NEXT_PUBLIC_IS_CLOUD = false;
       mockEnv.AWS_SNS_ENDPOINT = "http://localhost:5350/api/sns";
       mockEnv.SNS_SIGNATURE_VERIFICATION = "log-only";
       const fetchMock = vi.fn(async () => new Response("ok", { status: 200 }));
@@ -206,25 +252,39 @@ describe("ses_callback route", () => {
         "http://localhost:5350",
         expect.objectContaining({ redirect: "error" }),
       );
-
-      vi.unstubAllGlobals();
     });
 
-    it("still requires an AWS SubscribeURL when signatures are enforced", async () => {
+    it("preserves the development emulator bypass", async () => {
+      mockEnv.NODE_ENV = "development";
       mockEnv.AWS_SNS_ENDPOINT = "http://localhost:5350/api/sns";
-      state.signatureValid = true;
-      const fetchMock = vi.fn();
+      const fetchMock = vi.fn(async () => new Response("ok"));
       vi.stubGlobal("fetch", fetchMock);
 
       const response = await postRequest(emulatorConfirmation());
 
-      expect(response.status).toBe(400);
-      expect(fetchMock).not.toHaveBeenCalled();
-
-      vi.unstubAllGlobals();
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(mockLogger.warn).not.toHaveBeenCalled();
     });
 
+    it.each([true, false])(
+      "requires an AWS SubscribeURL with a custom endpoint (cloud: %s)",
+      async (cloud) => {
+        mockEnv.NEXT_PUBLIC_IS_CLOUD = cloud;
+        state.signatureValid = !cloud;
+        mockEnv.AWS_SNS_ENDPOINT = "http://localhost:5350/api/sns";
+        const fetchMock = vi.fn();
+        vi.stubGlobal("fetch", fetchMock);
+
+        const response = await postRequest(emulatorConfirmation());
+
+        expect(response.status).toBe(400);
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
     it("still requires an AWS SubscribeURL in log-only mode without a custom endpoint", async () => {
+      mockEnv.NEXT_PUBLIC_IS_CLOUD = false;
       mockEnv.SNS_SIGNATURE_VERIFICATION = "log-only";
       const fetchMock = vi.fn();
       vi.stubGlobal("fetch", fetchMock);
@@ -233,8 +293,6 @@ describe("ses_callback route", () => {
 
       expect(response.status).toBe(400);
       expect(fetchMock).not.toHaveBeenCalled();
-
-      vi.unstubAllGlobals();
     });
   });
 
@@ -250,6 +308,7 @@ describe("ses_callback route", () => {
   });
 
   it("logs an error when it rejects an invalid signature", async () => {
+    mockEnv.NEXT_PUBLIC_IS_CLOUD = false;
     await postRequest(forgedNotification());
 
     expect(mockLogger.error).toHaveBeenCalledWith(
@@ -259,19 +318,21 @@ describe("ses_callback route", () => {
   });
 
   it("accepts an invalid signature but still logs it in log-only mode", async () => {
+    mockEnv.NEXT_PUBLIC_IS_CLOUD = false;
     mockEnv.SNS_SIGNATURE_VERIFICATION = "log-only";
 
     const response = await postRequest(forgedNotification());
 
     expect(response.status).toBe(200);
     expect(mockQueue).toHaveBeenCalledTimes(1);
-    expect(mockLogger.error).toHaveBeenCalledWith(
-      expect.objectContaining({ enforced: false }),
-      expect.stringContaining("log-only"),
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      { TopicArn: TOPIC_ARN, Type: "Notification" },
+      "[WARN] sns signature invalid",
     );
   });
 
   it("still rejects an unconfigured topic in log-only mode", async () => {
+    mockEnv.NEXT_PUBLIC_IS_CLOUD = false;
     mockEnv.SNS_SIGNATURE_VERIFICATION = "log-only";
     mockGetTopicArns.mockResolvedValue([
       "arn:aws:sns:us-east-1:123456789012:other",
@@ -300,10 +361,11 @@ describe("ses_callback route", () => {
       messageId: message.MessageId,
     });
 
-    vi.unstubAllGlobals();
+    expect(mockLogger.warn).not.toHaveBeenCalled();
   });
 
   it("rejects a genuine AWS-signed SES event after tampering", async () => {
+    mockEnv.NEXT_PUBLIC_IS_CLOUD = false;
     state.useRealValidator = true;
     const message = AWS_SIGNED_SNS_MESSAGES.sesComplaintEventWithSubject;
     mockGetTopicArns.mockResolvedValue([message.TopicArn]);
@@ -319,7 +381,5 @@ describe("ses_callback route", () => {
 
     expect(response.status).toBe(401);
     expect(mockQueue).not.toHaveBeenCalled();
-
-    vi.unstubAllGlobals();
   });
 });

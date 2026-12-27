@@ -8,8 +8,12 @@ import {
 import { SesHookParser } from "~/server/service/ses-hook-parser";
 import { SesSettingsService } from "~/server/service/ses-settings-service";
 import { SnsNotificationMessage } from "~/types/aws-types";
+import { isCloud } from "~/utils/common";
 
 export const dynamic = "force-dynamic";
+
+// Review signature warnings before enabling rejection in the cloud.
+const ENFORCE_CLOUD_SNS_SIGNATURES = false;
 
 export async function GET() {
   return Response.json({ data: "Hello" });
@@ -95,25 +99,20 @@ async function handleSubscription(message: SnsNotificationMessage) {
   return Response.json({ data: "Success" });
 }
 
-function isSignatureEnforced() {
-  return (
-    env.NODE_ENV !== "development" &&
-    env.SNS_SIGNATURE_VERIFICATION !== "log-only"
-  );
-}
-
 /**
  * AWS always sends an https SubscribeURL on its own SNS host. A custom SNS
  * endpoint (an emulator such as local-ses-sns, or LocalStack) sends its own
- * URL instead, so that is only trusted when the operator has pointed
- * AWS_SNS_ENDPOINT elsewhere and turned off signature enforcement.
+ * URL instead. Cloud monitoring must never relax this URL check.
  */
 function isAllowedSubscribeUrl(subscribeUrl: string, topicArn: string) {
   if (isTrustedSnsUrl(subscribeUrl, topicArn)) {
     return true;
   }
 
-  if (!env.AWS_SNS_ENDPOINT || isSignatureEnforced()) {
+  const allowEmulator =
+    env.NODE_ENV === "development" ||
+    (!isCloud() && env.SNS_SIGNATURE_VERIFICATION === "log-only");
+  if (!env.AWS_SNS_ENDPOINT || !allowEmulator) {
     return false;
   }
 
@@ -126,8 +125,7 @@ function isAllowedSubscribeUrl(subscribeUrl: string, topicArn: string) {
 }
 
 /**
- * Checks that the event is from a configured topic and that its AWS SNS
- * signature is valid before the payload is trusted.
+ * Always check the topic before fetching a certificate outside development.
  */
 async function checkEventValidity(
   message: SnsNotificationMessage,
@@ -136,7 +134,7 @@ async function checkEventValidity(
     return true;
   }
 
-  const { TopicArn } = message;
+  const { TopicArn, Type } = message;
   const configuredTopicArn = await SesSettingsService.getTopicArns();
 
   if (!configuredTopicArn.includes(TopicArn)) {
@@ -151,20 +149,25 @@ async function checkEventValidity(
     return true;
   }
 
-  const enforced = env.SNS_SIGNATURE_VERIFICATION !== "log-only";
+  const enforced = isCloud()
+    ? ENFORCE_CLOUD_SNS_SIGNATURES
+    : env.SNS_SIGNATURE_VERIFICATION !== "log-only";
+  if (!enforced) {
+    logger.warn({ TopicArn, Type }, "[WARN] sns signature invalid");
+    return true;
+  }
+
   logger.error(
     {
       topicArn: TopicArn,
       messageId: message.MessageId,
-      type: message.Type,
+      type: Type,
       signatureVersion: message.SignatureVersion,
       signingCertUrl: message.SigningCertURL,
       enforced,
     },
-    enforced
-      ? "Rejected SNS message with invalid signature"
-      : "SNS message has an invalid signature, accepting because SNS_SIGNATURE_VERIFICATION=log-only",
+    "Rejected SNS message with invalid signature",
   );
 
-  return !enforced;
+  return false;
 }

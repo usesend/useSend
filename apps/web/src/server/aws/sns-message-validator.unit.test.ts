@@ -109,6 +109,13 @@ describe("isTrustedSnsUrl", () => {
     ).toBe(false);
   });
 
+  it("allows the China SNS host only for its own partition", () => {
+    const url = "https://sns.cn-north-1.amazonaws.com.cn/cert.pem";
+    const arn = "arn:aws-cn:sns:cn-north-1:123456789012:my-topic";
+    expect(isTrustedSnsUrl(url, arn)).toBe(true);
+    expect(isTrustedSnsUrl(url, arn.replace("aws-cn", "aws"))).toBe(false);
+  });
+
   it("rejects a non-AWS host", () => {
     expect(isTrustedSnsUrl("https://evil.example.com/foo", TOPIC_ARN)).toBe(
       false,
@@ -130,17 +137,20 @@ describe("verifySnsMessageSignature", () => {
     await expect(verifySnsMessageSignature(message)).resolves.toBe(true);
   });
 
-  it("accepts a valid SubscriptionConfirmation message", async () => {
-    stubCertFetch(publicKey);
-    const message = buildNotification({
-      Type: "SubscriptionConfirmation",
-      SubscribeURL:
-        "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=abc",
-      Token: "abc",
-    } as Partial<SnsNotificationMessage>);
+  it.each(["SubscriptionConfirmation", "UnsubscribeConfirmation"])(
+    "accepts a valid %s message",
+    async (Type) => {
+      stubCertFetch(publicKey);
+      const message = buildNotification({
+        Type,
+        SubscribeURL:
+          "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=abc",
+        Token: "abc",
+      } as Partial<SnsNotificationMessage>);
 
-    await expect(verifySnsMessageSignature(message)).resolves.toBe(true);
-  });
+      await expect(verifySnsMessageSignature(message)).resolves.toBe(true);
+    },
+  );
 
   it("rejects a message whose payload was changed after signing", async () => {
     stubCertFetch(publicKey);
@@ -224,8 +234,10 @@ describe("verifySnsMessageSignature with genuine AWS-signed messages", () => {
 
   it("rejects a real message whose Subject was removed", async () => {
     stubCertFetch(AWS_SNS_SIGNING_CERT);
-    const { Subject: _, ...message } =
-      AWS_SIGNED_SNS_MESSAGES.sesComplaintEventWithSubject;
+    const message = {
+      ...AWS_SIGNED_SNS_MESSAGES.sesComplaintEventWithSubject,
+      Subject: undefined,
+    };
 
     await expect(
       verifySnsMessageSignature(message as SnsNotificationMessage),
@@ -245,6 +257,7 @@ describe("verifySnsMessageSignature with genuine AWS-signed messages", () => {
   it.each([
     "http://sns.us-east-2.amazonaws.com/SimpleNotificationService-7ff5318490ec183fbaddaa2a969abfda.pem",
     "https://sns.us-east-2.amazonaws.com.evil.com/SimpleNotificationService-7ff5318490ec183fbaddaa2a969abfda.pem",
+    "https://sns.us-east-2.amazonaws.com.cn/SimpleNotificationService-7ff5318490ec183fbaddaa2a969abfda.pem",
     "https://sns.us-west-2.amazonaws.com/SimpleNotificationService-7ff5318490ec183fbaddaa2a969abfda.pem",
     "https://sns.us-east-2.amazonaws.com/SimpleNotificationService-7ff5318490ec183fbaddaa2a969abfda.txt",
     "https://sns.us-east-2.amazonaws.com/SimpleNotificationService-7ff5318490ec183fbaddaa2a969abfda.pem?x=1",

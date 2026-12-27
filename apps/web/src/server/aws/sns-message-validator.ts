@@ -18,11 +18,9 @@ export function getSnsTopicRegion(topicArn: string): string | null {
 }
 
 /**
- * Returns true only for an https URL on an AWS SNS regional host. When the
- * topic ARN is known, the host must match the topic's own region so a message
- * cannot point the server at another region or at a non-AWS host.
+ * Require HTTPS on the SNS host for the topic's AWS partition and region.
  */
-export function isTrustedSnsUrl(rawUrl: string, topicArn?: string): boolean {
+export function isTrustedSnsUrl(rawUrl: string, topicArn: string): boolean {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -38,21 +36,17 @@ export function isTrustedSnsUrl(rawUrl: string, topicArn?: string): boolean {
     return false;
   }
 
-  const region = topicArn ? getSnsTopicRegion(topicArn) : null;
-  if (region) {
-    const allowedHosts = [
-      `sns.${region}.amazonaws.com`,
-      `sns.${region}.amazonaws.com.cn`,
-    ];
-    if (!allowedHosts.includes(url.hostname)) {
-      return false;
-    }
+  const region = getSnsTopicRegion(topicArn);
+  if (!region) {
+    return false;
   }
-
-  return true;
+  const suffix = topicArn.startsWith("arn:aws-cn:")
+    ? "amazonaws.com.cn"
+    : "amazonaws.com";
+  return url.hostname === `sns.${region}.${suffix}`;
 }
 
-function isTrustedSigningCertUrl(rawUrl: string, topicArn?: string): boolean {
+function isTrustedSigningCertUrl(rawUrl: string, topicArn: string): boolean {
   if (!isTrustedSnsUrl(rawUrl, topicArn)) {
     return false;
   }
