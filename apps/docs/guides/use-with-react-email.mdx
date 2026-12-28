@@ -11,19 +11,19 @@ description: "A guide on how to use useSend with React Email"
 
 <CodeGroup>
   ```sh npm
-  npm install usesend-js @react-email/render
+  npm install usesend-js react-email
   ```
 
 ```sh yarn
-yarn add usesend-js @react-email/render
+yarn add usesend-js react-email
 ```
 
 ```sh pnpm
-pnpm add usesend-js @react-email/render
+pnpm add usesend-js react-email
 ```
 
 ```sh bun
-bun add usesend-js @react-email/render
+bun add usesend-js react-email
 ```
 
 </CodeGroup>
@@ -32,8 +32,7 @@ bun add usesend-js @react-email/render
 
 ```tsx
 import * as React from "react";
-import { Html } from "@react-email/html";
-import { Button } from "@react-email/button";
+import { Button, Html } from "react-email";
 
 export function Email(props) {
   const { url } = props;
@@ -48,9 +47,9 @@ export function Email(props) {
 
 ## Send an email using useSend
 
-```ts
+```tsx
 import { UseSend } from "usesend-js";
-import { render } from "@react-email/render";
+import { render } from "react-email";
 import { Email } from "./email";
 
 const usesend = new UseSend("us_your_usesend_api_key");
