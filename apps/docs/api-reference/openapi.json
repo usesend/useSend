@@ -1160,7 +1160,14 @@
                       },
                       "contactBookId": { "type": "string" },
                       "createdAt": { "type": "string" },
-                      "updatedAt": { "type": "string" }
+                      "updatedAt": { "type": "string" },
+                      "doubleOptInConfirmedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true,
+                        "description": "When this email address was confirmed via double opt-in. Null if no timestamp was recorded, including confirmations before tracking began.",
+                        "example": "2026-02-08T10:15:00.000Z"
+                      }
                     },
                     "required": [
                       "id",
@@ -1261,7 +1268,14 @@
                     },
                     "contactBookId": { "type": "string" },
                     "createdAt": { "type": "string" },
-                    "updatedAt": { "type": "string" }
+                    "updatedAt": { "type": "string" },
+                    "doubleOptInConfirmedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true,
+                      "description": "When this email address was confirmed via double opt-in. Null if no timestamp was recorded, including confirmations before tracking began.",
+                      "example": "2026-02-08T10:15:00.000Z"
+                    }
                   },
                   "required": [
                     "id",

@@ -1,5 +1,10 @@
-import { createHash } from "crypto";
+import { createHash, createHmac } from "crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  confirmDoubleOptInSubscription,
+  getDoubleOptInFallbackFrom,
+  sendDoubleOptInConfirmationEmail,
+} from "~/server/service/double-opt-in-service";
 
 const {
   mockDb,
@@ -11,7 +16,7 @@ const {
   mockDb: {
     contact: {
       findUnique: vi.fn(),
-      update: vi.fn(),
+      updateManyAndReturn: vi.fn(),
     },
     domain: {
       findFirst: vi.fn(),
@@ -47,13 +52,21 @@ vi.mock("@usesend/email-editor/src/renderer", () => ({
   })),
 }));
 
-import {
-  confirmDoubleOptInSubscription,
-  getDoubleOptInFallbackFrom,
-  sendDoubleOptInConfirmationEmail,
-} from "~/server/service/double-opt-in-service";
-
 function getHash(contactId: string, expiresAt: number) {
+  const signature = createHmac("sha256", process.env.NEXTAUTH_SECRET ?? "")
+    .update(
+      JSON.stringify([
+        "double-opt-in",
+        contactId,
+        expiresAt,
+        "alice@example.com",
+      ]),
+    )
+    .digest("hex");
+  return `v2.${signature}`;
+}
+
+function getLegacyHash(contactId: string, expiresAt: number) {
   const secret = process.env.NEXTAUTH_SECRET ?? "";
   return createHash("sha256")
     .update(`${contactId}-${expiresAt}-${secret}`)
@@ -66,7 +79,7 @@ describe("double-opt-in-service", () => {
     vi.setSystemTime(new Date("2026-02-08T00:00:00.000Z"));
 
     mockDb.contact.findUnique.mockReset();
-    mockDb.contact.update.mockReset();
+    mockDb.contact.updateManyAndReturn.mockReset();
     mockDb.domain.findFirst.mockReset();
     mockSendEmail.mockReset();
     mockRendererRender.mockReset();
@@ -191,6 +204,9 @@ describe("double-opt-in-service", () => {
     expect(sendArgs.subject).toBe("Confirm Alice");
     expect(sendArgs.html).toContain("contactId=contact_1");
     expect(sendArgs.html).not.toContain("{{doubleOptInUrl}}");
+    expect(sendArgs.html).toContain(
+      getHash("contact_1", Date.now() + 7 * 86400000),
+    );
     expect(sendArgs.teamId).toBe(7);
   });
 
@@ -315,6 +331,7 @@ describe("double-opt-in-service", () => {
         hash: "invalid-hash",
       }),
     ).rejects.toThrow("Invalid confirmation link");
+    expect(mockDb.contact.updateManyAndReturn).not.toHaveBeenCalled();
   });
 
   it("returns existing contact when already subscribed", async () => {
@@ -334,10 +351,10 @@ describe("double-opt-in-service", () => {
     });
 
     expect(result).toBe(contact);
-    expect(mockDb.contact.update).not.toHaveBeenCalled();
+    expect(mockDb.contact.updateManyAndReturn).not.toHaveBeenCalled();
   });
 
-  it("does not re-subscribe contacts with explicit unsubscribe reasons", async () => {
+  it("rejects confirmation for contacts with explicit unsubscribe reasons", async () => {
     const expiresAt = Date.now() + 60_000;
     const contact = {
       id: "contact_1",
@@ -348,14 +365,14 @@ describe("double-opt-in-service", () => {
 
     mockDb.contact.findUnique.mockResolvedValue(contact);
 
-    const result = await confirmDoubleOptInSubscription({
-      contactId: "contact_1",
-      expiresAt: String(expiresAt),
-      hash: getHash("contact_1", expiresAt),
-    });
-
-    expect(result).toBe(contact);
-    expect(mockDb.contact.update).not.toHaveBeenCalled();
+    await expect(
+      confirmDoubleOptInSubscription({
+        contactId: "contact_1",
+        expiresAt: String(expiresAt),
+        hash: getHash("contact_1", expiresAt),
+      }),
+    ).rejects.toThrow("Invalid confirmation link");
+    expect(mockDb.contact.updateManyAndReturn).not.toHaveBeenCalled();
   });
 
   it("activates pending contacts with a valid link", async () => {
@@ -363,13 +380,17 @@ describe("double-opt-in-service", () => {
 
     mockDb.contact.findUnique.mockResolvedValue({
       id: "contact_1",
+      email: "alice@example.com",
       subscribed: false,
     });
-    mockDb.contact.update.mockResolvedValue({
-      id: "contact_1",
-      subscribed: true,
-      unsubscribeReason: null,
-    });
+    mockDb.contact.updateManyAndReturn.mockResolvedValue([
+      {
+        id: "contact_1",
+        email: "alice@example.com",
+        subscribed: true,
+        unsubscribeReason: null,
+      },
+    ]);
 
     const result = await confirmDoubleOptInSubscription({
       contactId: "contact_1",
@@ -377,16 +398,221 @@ describe("double-opt-in-service", () => {
       hash: getHash("contact_1", expiresAt),
     });
 
-    expect(mockDb.contact.update).toHaveBeenCalledWith({
-      where: { id: "contact_1" },
+    expect(mockDb.contact.updateManyAndReturn).toHaveBeenCalledWith({
+      where: {
+        id: "contact_1",
+        email: "alice@example.com",
+        subscribed: false,
+        unsubscribeReason: null,
+      },
       data: {
         subscribed: true,
-        unsubscribeReason: null,
+        doubleOptInConfirmedAt: new Date("2026-02-08T00:00:00.000Z"),
       },
     });
     expect(result).toMatchObject({
       id: "contact_1",
+      email: "alice@example.com",
       subscribed: true,
     });
+  });
+
+  it("rejects a link sent to a previous email address", async () => {
+    const expiresAt = Date.now() + 60_000;
+    mockDb.contact.findUnique.mockResolvedValue({
+      email: "bob@example.com",
+      subscribed: false,
+    });
+    await expect(
+      confirmDoubleOptInSubscription({
+        contactId: "contact_1",
+        expiresAt: String(expiresAt),
+        hash: getHash("contact_1", expiresAt),
+      }),
+    ).rejects.toThrow("Invalid confirmation link");
+    expect(mockDb.contact.updateManyAndReturn).not.toHaveBeenCalled();
+  });
+
+  it("honors legacy links for contacts unchanged since sending", async () => {
+    const expiresAt = Date.now() + 7 * 86400000;
+    const pending = {
+      id: "contact_1",
+      email: "alice@example.com",
+      subscribed: false,
+      updatedAt: new Date(),
+    };
+    mockDb.contact.findUnique.mockResolvedValue(pending);
+    mockDb.contact.updateManyAndReturn.mockResolvedValue([
+      { ...pending, subscribed: true },
+    ]);
+    const link = {
+      contactId: "contact_1",
+      expiresAt: String(expiresAt),
+      hash: getLegacyHash("contact_1", expiresAt),
+    };
+
+    await expect(confirmDoubleOptInSubscription(link)).resolves.toMatchObject({
+      subscribed: true,
+    });
+    mockDb.contact.findUnique.mockResolvedValue({
+      ...pending,
+      updatedAt: new Date(Date.now() + 1000),
+    });
+    await expect(confirmDoubleOptInSubscription(link)).rejects.toThrow(
+      "Invalid confirmation link",
+    );
+    expect(mockDb.contact.updateManyAndReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the first confirmation when two clicks read the same pending contact", async () => {
+    const expiresAt = Date.now() + 60_000;
+    const pending = {
+      id: "contact_1",
+      email: "alice@example.com",
+      subscribed: false,
+      unsubscribeReason: null,
+    };
+    const confirmed = {
+      ...pending,
+      subscribed: true,
+      doubleOptInConfirmedAt: new Date(),
+    };
+    mockDb.contact.findUnique
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValue(confirmed);
+    mockDb.contact.updateManyAndReturn
+      .mockResolvedValueOnce([confirmed])
+      .mockResolvedValueOnce([]);
+    const link = {
+      contactId: "contact_1",
+      expiresAt: String(expiresAt),
+      hash: getHash("contact_1", expiresAt),
+    };
+
+    const results = await Promise.all([
+      confirmDoubleOptInSubscription(link),
+      confirmDoubleOptInSubscription(link),
+    ]);
+
+    expect(results).toEqual([confirmed, confirmed]);
+    expect(mockDb.contact.updateManyAndReturn).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: pending }),
+    );
+  });
+
+  it.each([
+    {
+      action: "unsubscribe",
+      subscribed: false,
+      unsubscribeReason: "UNSUBSCRIBED",
+      doubleOptInConfirmedAt: null,
+    },
+    {
+      action: "unsubscribe after a confirmation",
+      subscribed: false,
+      unsubscribeReason: "UNSUBSCRIBED",
+      doubleOptInConfirmedAt: new Date("2026-02-08T00:00:00.000Z"),
+    },
+  ])("rejects a concurrent $action", async ({ action, ...state }) => {
+    const expiresAt = Date.now() + 60_000;
+    const pending = {
+      id: "contact_1",
+      email: "alice@example.com",
+      subscribed: false,
+      unsubscribeReason: null,
+      doubleOptInConfirmedAt: null,
+    };
+    mockDb.contact.findUnique
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce({ ...pending, ...state });
+    mockDb.contact.updateManyAndReturn.mockResolvedValueOnce([]);
+
+    await expect(
+      confirmDoubleOptInSubscription({
+        contactId: pending.id,
+        expiresAt: String(expiresAt),
+        hash: getHash(pending.id, expiresAt),
+      }),
+    ).rejects.toThrow("Invalid confirmation link");
+    expect(mockDb.contact.updateManyAndReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a concurrent API subscription without recording confirmation", async () => {
+    const expiresAt = Date.now() + 60_000;
+    const pending = {
+      id: "contact_1",
+      email: "alice@example.com",
+      subscribed: false,
+      unsubscribeReason: null,
+      doubleOptInConfirmedAt: null,
+    };
+    const subscribed = { ...pending, subscribed: true };
+    mockDb.contact.findUnique
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(subscribed);
+    mockDb.contact.updateManyAndReturn.mockResolvedValueOnce([]);
+
+    const result = await confirmDoubleOptInSubscription({
+      contactId: pending.id,
+      expiresAt: String(expiresAt),
+      hash: getHash(pending.id, expiresAt),
+    });
+
+    expect(result).toBe(subscribed);
+    expect(result.doubleOptInConfirmedAt).toBeNull();
+    expect(mockDb.contact.updateManyAndReturn).toHaveBeenCalledTimes(1);
+  });
+
+  it("records the time the link was clicked, not when it was sent", async () => {
+    const expiresAt = Date.now() + 60_000;
+    vi.setSystemTime(new Date("2026-02-08T00:00:30.000Z"));
+
+    mockDb.contact.findUnique.mockResolvedValue({
+      id: "contact_1",
+      email: "alice@example.com",
+      subscribed: false,
+      unsubscribeReason: null,
+      doubleOptInConfirmedAt: null,
+    });
+    mockDb.contact.updateManyAndReturn.mockImplementation(({ data }) => [
+      {
+        id: "contact_1",
+        ...data,
+      },
+    ]);
+
+    const result = await confirmDoubleOptInSubscription({
+      contactId: "contact_1",
+      expiresAt: String(expiresAt),
+      hash: getHash("contact_1", expiresAt),
+    });
+
+    expect(result.doubleOptInConfirmedAt).toEqual(
+      new Date("2026-02-08T00:00:30.000Z"),
+    );
+  });
+
+  it("keeps the original confirmation time when the link is clicked again", async () => {
+    const expiresAt = Date.now() + 60_000;
+    const confirmedAt = new Date("2026-02-01T12:00:00.000Z");
+    const contact = {
+      id: "contact_1",
+      email: "alice@example.com",
+      subscribed: true,
+      unsubscribeReason: null,
+      doubleOptInConfirmedAt: confirmedAt,
+    };
+
+    mockDb.contact.findUnique.mockResolvedValue(contact);
+
+    const result = await confirmDoubleOptInSubscription({
+      contactId: "contact_1",
+      expiresAt: String(expiresAt),
+      hash: getHash("contact_1", expiresAt),
+    });
+
+    expect(mockDb.contact.updateManyAndReturn).not.toHaveBeenCalled();
+    expect(result.doubleOptInConfirmedAt).toBe(confirmedAt);
   });
 });
