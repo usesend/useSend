@@ -59,6 +59,8 @@ fly launch --copy-config --no-deploy --secret NEXTAUTH_SECRET=$(openssl rand -he
 
 ## Step 2: Add Postgres and Redis
 
+Fly.io's Free plan can't create Redis databases. If you're on it, upgrade from the **Billing** page in the [dashboard](https://fly.io/dashboard) first.
+
 1. Create a [Managed Postgres](https://docs.fly.io/postgres) database in the same region.
 
 ```sh
