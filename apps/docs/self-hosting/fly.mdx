@@ -71,13 +71,19 @@ fly mpg create --name my-usesend-db --plan dev-256 --region iad
 fly mpg attach
 ```
 
-3. Create a Redis database. Leave eviction off, since useSend keeps its email queue there.
+3. Copy the `DATABASE_URL` it prints, add `?connect_timeout=30` to the end and set it again. The database pauses when nothing is connected and takes up to 25 seconds to wake.
+
+```sh
+fly secrets set DATABASE_URL="postgresql://...?connect_timeout=30"
+```
+
+4. Create a Redis database. Leave eviction off, since useSend keeps its email queue there.
 
 ```sh
 fly redis create --name my-usesend-redis --plan "Fixed 250MB" --region iad --disable-eviction --no-replicas
 ```
 
-4. Copy the Redis URL from the output and add it to your app.
+5. Copy the Redis URL from the output and add it to your app.
 
 ```sh
 fly secrets set REDIS_URL="redis://..."
