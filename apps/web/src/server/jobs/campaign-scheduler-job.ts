@@ -8,6 +8,7 @@ import { getRedis, BULL_PREFIX } from "../redis";
 import { CampaignBatchService } from "../service/campaign-service";
 import { db } from "../db";
 import { logger } from "../logger/log";
+import { withTransientDbRetry } from "~/server/utils/transient-db-retry";
 
 const SCHEDULER_TICK_MS = 1500;
 
@@ -28,18 +29,20 @@ export class CampaignSchedulerService {
     createWorkerHandler(async (_job: SchedulerJob) => {
       try {
         const now = new Date();
-        const campaigns = await db.campaign.findMany({
-          where: {
-            status: { in: ["SCHEDULED", "RUNNING"] },
-            OR: [{ scheduledAt: null }, { scheduledAt: { lte: now } }],
-          },
-          select: {
-            id: true,
-            teamId: true,
-            lastSentAt: true,
-            batchWindowMinutes: true,
-          },
-        });
+        const campaigns = await withTransientDbRetry(() =>
+          db.campaign.findMany({
+            where: {
+              status: { in: ["SCHEDULED", "RUNNING"] },
+              OR: [{ scheduledAt: null }, { scheduledAt: { lte: now } }],
+            },
+            select: {
+              id: true,
+              teamId: true,
+              lastSentAt: true,
+              batchWindowMinutes: true,
+            },
+          })
+        );
 
         const enqueuePromises: Promise<any>[] = [];
         for (const c of campaigns) {
