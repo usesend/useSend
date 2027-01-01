@@ -232,7 +232,7 @@ describe("POST /v1/emails", () => {
     ],
     [
       "missing image type",
-      [{ ...inlineImage, filename: "banner", contentType: undefined }],
+      [{ ...inlineImage, filename: "png", contentType: undefined }],
       [0, "contentType"],
     ],
     [

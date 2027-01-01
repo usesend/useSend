@@ -1,3 +1,4 @@
+import { extname } from "node:path";
 import { z } from "@hono/zod-openapi";
 import { lookup } from "mime-types";
 
@@ -65,7 +66,7 @@ export const attachmentSchema = z
 
     if (!contentId) return attachment;
 
-    const filenameType = lookup(filename);
+    const filenameType = lookup(extname(filename));
     const contentType = attachment.contentType?.toLowerCase() ?? filenameType;
     if (
       !contentType ||
