@@ -1,4 +1,9 @@
-import { createRoute, z } from "@hono/zod-openapi";
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
+import { createRoute } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import {
   campaignCreateSchema,
@@ -12,6 +17,10 @@ import {
   scheduleCampaign,
 } from "~/server/service/campaign-service";
 const route = createRoute({
+  operationId: "createCampaign",
+  summary: "Create a campaign",
+  security: bearerSecurity,
+  description: "Create a draft, send now or schedule a campaign. Include content or html with an unsubscribe placeholder even for drafts.",
   method: "post",
   path: "/v1/campaigns",
   request: {
@@ -25,6 +34,9 @@ const route = createRoute({
     },
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       description: "Create a campaign",
       content: {

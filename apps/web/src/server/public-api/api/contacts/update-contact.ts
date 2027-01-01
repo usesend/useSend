@@ -1,3 +1,8 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { updateContactInContactBook } from "~/server/service/contact-service";
@@ -5,6 +10,9 @@ import { getContactBook } from "../../api-utils";
 import { UnsendApiError } from "../../api-error";
 
 const route = createRoute({
+  operationId: "updateContact",
+  summary: "Update a contact",
+  security: bearerSecurity,
   method: "patch",
   path: "/v1/contactBooks/{contactBookId}/contacts/{contactId}",
   request: {
@@ -39,13 +47,16 @@ const route = createRoute({
     },
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       content: {
         "application/json": {
           schema: z.object({ contactId: z.string().optional() }),
         },
       },
-      description: "Retrieve the user",
+      description: "Contact updated",
     },
   },
 });

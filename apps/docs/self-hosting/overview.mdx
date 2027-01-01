@@ -12,13 +12,17 @@ If you have any questions join [#self-host](https://discord.gg/gbsvjb9MqV) on di
 
 ## Step 1: Environment variables
 
-useSend depends on AWS SES to send emails and SNS to receive email status. Along with that it also depends on Postgres as a database and Redis for queue. Copy the `.env.selfhost.example` file to `.env` and fill in the values.
+useSend uses AWS SES for sending, SNS for delivery updates, PostgreSQL for storage and Redis for queues. Follow the [Docker setup](/get-started/set-up-docker) to download the stock Compose file and `.env.selfhost.example`. Fill in the required values below before starting the stack.
+
+<Warning>
+  Restrict access to the dashboard during setup. The first person to register becomes the default instance admin. Sign in yourself before opening access; later registrations require an invitation.
+</Warning>
 
 <Steps>
   <Step title="AWS credentials">
-  tl;dr: Login to your AWS console and create a new user with programmatic access. Attach the `AmazonSNSFullAccess` and `AmazonSESFullAccess` policies to the user. Then create a new access key for the user.
+  Set `AWS_DEFAULT_REGION` to a supported SES region, for example `us-east-1`. Give the app access to SES and SNS. If the container can use an IAM role through the AWS default credential chain, omit static keys.
 
-Add the following environment variables.
+Otherwise set both:
 
     ```env
     AWS_ACCESS_KEY_ID=<access-key-id>
@@ -32,9 +36,9 @@ Add the following environment variables.
 
   </Step>
   <Step title="GitHub app credentials for login">
-  useSend uses GitHub authentication for login.
+  Stock Compose requires both GitHub credentials, even if you use another login provider in a custom deployment.
 
-Use this link to [create an github app](https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/about-creating-github-apps)
+[Create a GitHub app](https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/about-creating-github-apps).
 
 Callback URL : `https://<your-usesend-instance>/api/auth/callback/github`
 
@@ -51,23 +55,23 @@ GITHUB_ID="<your-github-client-id>"
 GITHUB_SECRET="<your-github-client-secret>"
 ```
 
-  <Info>If you want email/password login, please help us out with the [code](https://github.com/usesend/usesend) </Info>  
   </Step>
   <Step title="Database & Redis">
-  useSend uses Postgres as a database and Redis as a queue. You need to create a new database and add the following environment variables.
-
-If you're using docker-compose, it's all automatically done for you.
+  Compose starts both services. Set all five variables in `.env`. Use a URL-safe password (generate one with `openssl rand -hex 32`). Compose expands the variables in `DATABASE_URL` so the credentials match. The Postgres initialization variables apply only to a new database volume.
 
 ```env
-DATABASE_URL="postgres://<username>:<password>@<host>:<port>/<database-name>"
-REDIS_URL="redis://<username>:<password>@<host>:<port>"
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=<generated-hex-password>
+POSTGRES_DB=usesend
+DATABASE_URL="postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}"
+REDIS_URL="redis://redis:6379"
 ```
 
 If you're sharing a Redis instance across multiple apps and using Redis ACL for isolation, set `REDIS_KEY_PREFIX` to namespace all keys (e.g. `REDIS_KEY_PREFIX="usesend"` prefixes all keys with `usesend:`).
 
   </Step>
   <Step title="Next auth url and secret">
-  Url is the app url you're going to use and secret is random string. You can generate a random secret using this command.
+  Set `NEXTAUTH_URL` to your public HTTPS origin without a trailing slash. Generate `NEXTAUTH_SECRET` with:
 
 ```sh
 openssl rand -base64 32
@@ -82,6 +86,10 @@ Add the following environment variables.
 
   </Step>
   <Step title="Email content retention (optional)">
+  <Warning>
+    Before upgrading `docker/prod/compose.yml`, check your `.env` file. If `EMAIL_CLEANUP_DAYS` already has a positive value, redeploying with the updated Compose file activates daily cleanup. Remove the setting before redeploying if you want to keep all stored email content.
+  </Warning>
+
   By default, stored email content stays in the database forever. To bound database growth, set `EMAIL_CLEANUP_DAYS` to a positive number of days. A daily job (midnight UTC) then clears the `text`, `html`, `attachments` and `headers` values of emails sent more than that many days ago. Delivery status and event history are kept, and the dashboard explains that the content was removed. Scheduled and queued emails keep their content until they're sent.
 
   The job clears up to 100,000 emails a night in small batches. If you turn it on for an existing database, older emails are cleared over several nights. Autovacuum then makes the freed space reusable, which slows how fast the database grows; it usually doesn't shrink the files on disk.
@@ -93,8 +101,8 @@ EMAIL_CLEANUP_DAYS=30
 Leave it unset to keep email content indefinitely.
 
   </Step>
-  <Step title="Image uploads (optional)">
-  Images added in the email editor are stored in S3-compatible storage. The docker-compose setup runs [RustFS](https://github.com/rustfs/rustfs) for this and creates the bucket for you. Set its credentials:
+  <Step title="RustFS credentials (required for Compose)">
+  Compose starts [RustFS](https://github.com/rustfs/rustfs) and initializes its bucket even when uploads are disabled. Both credentials must be nonempty. Generate them separately with `openssl rand -hex 10` and `openssl rand -hex 20`. These are local storage credentials, separate from your AWS keys.
 
 ```env
 RUSTFS_ACCESS_KEY="<access-key>"
@@ -165,7 +173,7 @@ You can use any platform that supports Docker to host useSend. If you have any q
 
 ### Docker
 
-Follow this guide to setup your docker instance: [Set up docker](/get-started/set-up-docker)
+Follow [Set up Docker](/get-started/set-up-docker) to validate Compose, protect the app port and verify the health and callback endpoints before configuring SES.
 
 [![Docker image](https://img.shields.io/badge/dockerhub-images-important.svg?logo=Docker)](https://hub.docker.com/r/usesend/usesend)
 
@@ -178,7 +186,7 @@ You can check available regions [here](https://docs.aws.amazon.com/general/lates
 Once you log in to useSend, it will prompt you add SES configuration.
 
 - Add the region
-- Add the callback url, which is basically the app url. Note this should be accesible from internet. This is how you get the delivery status of the emails.
+- Enter your public HTTPS origin as the callback URL, for example `https://mail.example.com`. useSend appends `/api/ses_callback`. Allow public GET and POST requests to that route so SNS can confirm its subscription and deliver events.
 - You don't need to update the send rate, it's automatically based on your account.
 
 ![github app](/images/ses-settings/add-ses-settings.png)
@@ -189,7 +197,7 @@ Once you log in to useSend, it will prompt you add SES configuration.
 
 ## Step 4: Getting out of sandbox mode
 
-<Warning>Don't forget to get the SES account out of sandbox mode.</Warning>
+In the SES console, select the same region and open **Account dashboard → Request production access**. While in the sandbox, use verified recipient addresses for your tests.
 
 ![github app](/images/ses-settings/sandbox.png)
 
@@ -219,7 +227,7 @@ The SMTP proxy server is an optional component that allows applications to send 
 
 ### Docker Compose Setup
 
-Create a `docker-compose.yml` file for the SMTP server:
+Create a `docker-compose.yml` file for the SMTP server. Provide a trusted certificate chain for the SMTP hostname and the matching private key. Both paths are required for the implicit TLS ports:
 
 ```yaml
 name: usesend-smtp-server
@@ -232,14 +240,11 @@ services:
       SMTP_AUTH_USERNAME: "usesend" # Username for SMTP authentication
       USESEND_BASE_URL: "https://your-usesend-instance.com" # Your useSend instance URL
 
-      # Optional: SSL certificate paths for secure connections
-      # USESEND_API_KEY_PATH: "/certs/server.key"
-      # USESEND_API_CERT_PATH: "/certs/server.crt"
+      USESEND_API_KEY_PATH: "/certs/server.key"
+      USESEND_API_CERT_PATH: "/certs/server.crt"
 
-    # Optional: Mount SSL certificates
-    # volumes:
-    #   - ./certs/server.key:/certs/server.key:ro
-    #   - ./certs/server.crt:/certs/server.crt:ro
+    volumes:
+      - ./certs:/certs:ro
 
     ports:
       - "25:25" # Standard SMTP
@@ -254,14 +259,14 @@ services:
 Run the SMTP server:
 
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
 
 ### SMTP Configuration
 
 To send emails through the proxy, configure your application with these SMTP settings:
 
-- **Host**: Your server's IP address or domain
+- **Host**: Your SMTP hostname matching the certificate
 - **Ports**: 25, 587 (STARTTLS), 465 (SSL/TLS), 2587, or 2465
 - **Username**: `usesend` (or your custom `SMTP_AUTH_USERNAME`)
 - **Password**: Your useSend API key
@@ -280,11 +285,9 @@ To send emails through the proxy, configure your application with these SMTP set
 
 ## Next steps
 
-You're all set up now.
-
-- Setup a domain.
-- Create an API key.
-- Start sending emails.
+1. Open **Domains**, add your sending domain and publish the DNS records shown. Start verification and wait for success.
+2. Create an API key under **Developer Settings → API Keys** on your instance.
+3. [Send a test message](/get-started/nodejs) to an address you control using your own site origin. Confirm `DELIVERED` in the dashboard.
 
 If you have any questions, please join [#self-host](https://discord.gg/gbsvjb9MqV) on discord.
 

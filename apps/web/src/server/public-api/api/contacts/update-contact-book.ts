@@ -1,3 +1,8 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { ContactBookSchema } from "~/lib/zod/contact-book-schema";
 import { db } from "~/server/db";
@@ -8,6 +13,9 @@ import { updateContactBook as updateContactBookService } from "~/server/service/
 import { getContactBook } from "../../api-utils";
 
 const route = createRoute({
+  operationId: "updateContactBook",
+  summary: "Update a contact book",
+  security: bearerSecurity,
   method: "patch",
   path: "/v1/contactBooks/{contactBookId}",
   request: {
@@ -39,6 +47,9 @@ const route = createRoute({
     },
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       content: {
         "application/json": {
@@ -46,27 +57,6 @@ const route = createRoute({
         },
       },
       description: "Update the contact book",
-    },
-    403: {
-      content: {
-        "application/json": {
-          schema: z.object({
-            error: z.string(),
-          }),
-        },
-      },
-      description:
-        "Forbidden - API key doesn't have access to this contact book",
-    },
-    404: {
-      content: {
-        "application/json": {
-          schema: z.object({
-            error: z.string(),
-          }),
-        },
-      },
-      description: "Contact book not found",
     },
   },
 });

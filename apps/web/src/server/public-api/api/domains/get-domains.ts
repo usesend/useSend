@@ -1,12 +1,17 @@
+import { apiErrors, bearerSecurity } from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { DomainSchema } from "~/lib/zod/domain-schema";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { getDomains as getDomainsService } from "~/server/service/domain-service";
 
 const route = createRoute({
+  operationId: "listDomains",
+  summary: "List domains",
+  security: bearerSecurity,
   method: "get",
   path: "/v1/domains",
   responses: {
+    ...apiErrors,
     200: {
       content: {
         "application/json": {

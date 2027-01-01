@@ -1,11 +1,18 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
-import { getTeamFromToken } from "~/server/public-api/auth";
 import { db } from "~/server/db";
 import { EmailStatus } from "@prisma/client";
 import { UnsendApiError } from "../../api-error";
 
 const route = createRoute({
+  operationId: "getEmail",
+  summary: "Get an email",
+  security: bearerSecurity,
   method: "get",
   path: "/v1/emails/{emailId}",
   request: {
@@ -23,6 +30,9 @@ const route = createRoute({
     }),
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       content: {
         "application/json": {

@@ -1,3 +1,8 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { db } from "~/server/db";
@@ -22,6 +27,9 @@ const EmailSchema = z.object({
 });
 
 const route = createRoute({
+  operationId: "listEmails",
+  summary: "List emails",
+  security: bearerSecurity,
   method: "get",
   path: "/v1/emails",
   request: {
@@ -89,6 +97,8 @@ const route = createRoute({
     }),
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
     200: {
       content: {
         "application/json": {

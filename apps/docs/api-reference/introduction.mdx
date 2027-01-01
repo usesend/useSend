@@ -1,7 +1,9 @@
 ---
 title: Introduction
-description: "Fundamental concepts of Usend's API."
+description: "Authenticate useSend API requests, check rate limits and handle errors and retries."
 ---
+
+import OpenApiSpec from "/snippets/openapi.mdx";
 
 ## Base URL
 
@@ -10,12 +12,14 @@ useSend's API is built on REST principles and is served over HTTPS. To ensure da
 The Base URL for all API endpoints is:
 
 ```sh Terminal
-https://app.usesend.com/api/
+https://app.usesend.com/api
 ```
+
+Append the operation path, for example `/v1/emails`. [Download the OpenAPI specification](https://docs.usesend.com/api-reference/openapi.json) for the full request and response schemas.
 
 ## Authentication
 
-Authentication to Usend's API is performed via the Authorization header with a Bearer token. To authenticate, you need to include the Authorization header with the word Bearer followed by your token in your API requests like so:
+Send your API key in the `Authorization` header from a server you control:
 
 ```sh Terminal
 Authorization: Bearer us_12345
@@ -26,3 +30,26 @@ Team admins can manage API keys in [Developer Settings](https://app.usesend.com/
 `SENDING` keys can only call `POST /v1/emails` and `POST /v1/emails/batch`.
 All other authenticated endpoints return `403 Forbidden`, including `GET /v1/emails/{id}` for messages sent with the same key, because that endpoint returns message content and recipients.
 Use a `FULL` key for those operations. Domain restrictions still apply to both key types.
+
+## Errors and retries
+
+API errors usually look like this:
+
+```json
+{"error":{"code":"UNAUTHORIZED","message":"No Authorization header provided"}}
+```
+
+- **400:** Check the request and resource state. Schema validation can return `success: false` with `error.issues` instead.
+- **401 / 403:** Check for a missing token, an invalid key or insufficient permissions. Ask a team admin for help with access.
+- **404:** Check the ID, team and domain scope. Domain verification returns a string in `error` for a missing or inaccessible domain.
+- **409:** Check for a duplicate domain or a conflicting idempotency key.
+- **429:** Wait the number of seconds in `Retry-After`. Cloud defaults to two requests per second per team. Check `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` (Unix seconds).
+- **500:** Check whether the operation succeeded before retrying a write.
+
+Only `POST /v1/emails` and `POST /v1/emails/batch` support `Idempotency-Key`. Use a unique key per logical send or batch (1–256 characters). The team shares keys across both endpoints. For 24 hours, retrying the same key and body returns the saved result. If a request is in progress, wait and retry with the same body. If the body changed, resolve the mismatch before sending again.
+
+<Visibility for="agents">
+  ## OpenAPI specification
+
+  <OpenApiSpec />
+</Visibility>

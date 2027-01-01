@@ -1,22 +1,28 @@
-import { createRoute, z } from "@hono/zod-openapi";
+import { domainParams } from "~/server/public-api/schemas/domain-params";
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
+import { createRoute } from "@hono/zod-openapi";
 import { DomainSchema } from "~/lib/zod/domain-schema";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { UnsendApiError } from "../../api-error";
-import { db } from "~/server/db";
 import { getDomain as getDomainService } from "~/server/service/domain-service";
 
 const route = createRoute({
+  operationId: "getDomain",
+  summary: "Get a domain",
+  security: bearerSecurity,
   method: "get",
   path: "/v1/domains/{id}",
   request: {
-    params: z.object({
-      id: z.coerce.number().openapi({
-        param: { name: "id", in: "path" },
-        example: 1,
-      }),
-    }),
+    params: domainParams,
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       content: {
         "application/json": {

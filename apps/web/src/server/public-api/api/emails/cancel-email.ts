@@ -1,10 +1,17 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
-import { getTeamFromToken } from "~/server/public-api/auth";
 import { cancelEmail } from "~/server/service/email-service";
 import { checkIsValidEmailIdWithDomainRestriction } from "../../api-utils";
 
 const route = createRoute({
+  operationId: "cancelScheduledEmail",
+  summary: "Cancel a scheduled email",
+  security: bearerSecurity,
   method: "post",
   path: "/v1/emails/{emailId}/cancel",
   request: {
@@ -22,13 +29,16 @@ const route = createRoute({
     }),
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       content: {
         "application/json": {
           schema: z.object({ emailId: z.string().optional() }),
         },
       },
-      description: "Retrieve the user",
+      description: "Scheduled email cancelled",
     },
   },
 });

@@ -20,7 +20,7 @@ export const emailSchema = z
     text: z.string().min(1).optional().nullable(),
     html: z.coerce.string().min(1).optional().nullable(),
     headers: z.record(z.string().min(1)).optional().openapi({
-      description: "Custom headers to included with the emails",
+      description: "Custom headers. Reserved names and unsafe values are filtered.",
     }),
     attachments: z
       .array(

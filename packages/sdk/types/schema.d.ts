@@ -11,192 +11,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve domains accessible by the API key */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description The ID of the domain
-                             * @example 1
-                             */
-                            id: number;
-                            /**
-                             * @description The name of the domain
-                             * @example example.com
-                             */
-                            name: string;
-                            /**
-                             * @description The ID of the team
-                             * @example 1
-                             */
-                            teamId: number;
-                            /** @enum {string} */
-                            status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
-                            /** @default us-east-1 */
-                            region: string;
-                            /** @default false */
-                            clickTracking: boolean;
-                            /** @default false */
-                            openTracking: boolean;
-                            publicKey: string;
-                            dkimStatus?: string | null;
-                            spfDetails?: string | null;
-                            createdAt: string;
-                            updatedAt: string;
-                            /** @default false */
-                            dmarcAdded: boolean;
-                            /** @default false */
-                            isVerifying: boolean;
-                            errorMessage?: string | null;
-                            subdomain?: string | null;
-                            verificationError?: string | null;
-                            lastCheckedTime?: string | null;
-                            dnsRecords: {
-                                /**
-                                 * @description DNS record type
-                                 * @example TXT
-                                 * @enum {string}
-                                 */
-                                type: "MX" | "TXT";
-                                /**
-                                 * @description DNS record name
-                                 * @example mail
-                                 */
-                                name: string;
-                                /**
-                                 * @description DNS record value
-                                 * @example v=spf1 include:amazonses.com ~all
-                                 */
-                                value: string;
-                                /**
-                                 * @description DNS record TTL
-                                 * @example Auto
-                                 */
-                                ttl: string;
-                                /**
-                                 * @description DNS record priority
-                                 * @example 10
-                                 */
-                                priority?: string | null;
-                                /** @enum {string} */
-                                status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
-                                /** @description Whether the record is recommended */
-                                recommended?: boolean;
-                            }[];
-                        }[];
-                    };
-                };
-            };
-        };
+        /** List domains */
+        get: operations["listDomains"];
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        name: string;
-                        region: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Create a new domain */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description The ID of the domain
-                             * @example 1
-                             */
-                            id: number;
-                            /**
-                             * @description The name of the domain
-                             * @example example.com
-                             */
-                            name: string;
-                            /**
-                             * @description The ID of the team
-                             * @example 1
-                             */
-                            teamId: number;
-                            /** @enum {string} */
-                            status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
-                            /** @default us-east-1 */
-                            region: string;
-                            /** @default false */
-                            clickTracking: boolean;
-                            /** @default false */
-                            openTracking: boolean;
-                            publicKey: string;
-                            dkimStatus?: string | null;
-                            spfDetails?: string | null;
-                            createdAt: string;
-                            updatedAt: string;
-                            /** @default false */
-                            dmarcAdded: boolean;
-                            /** @default false */
-                            isVerifying: boolean;
-                            errorMessage?: string | null;
-                            subdomain?: string | null;
-                            verificationError?: string | null;
-                            lastCheckedTime?: string | null;
-                            dnsRecords: {
-                                /**
-                                 * @description DNS record type
-                                 * @example TXT
-                                 * @enum {string}
-                                 */
-                                type: "MX" | "TXT";
-                                /**
-                                 * @description DNS record name
-                                 * @example mail
-                                 */
-                                name: string;
-                                /**
-                                 * @description DNS record value
-                                 * @example v=spf1 include:amazonses.com ~all
-                                 */
-                                value: string;
-                                /**
-                                 * @description DNS record TTL
-                                 * @example Auto
-                                 */
-                                ttl: string;
-                                /**
-                                 * @description DNS record priority
-                                 * @example 10
-                                 */
-                                priority?: string | null;
-                                /** @enum {string} */
-                                status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
-                                /** @description Whether the record is recommended */
-                                recommended?: boolean;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
+        /** Create a domain */
+        post: operations["createDomain"];
         delete?: never;
         options?: never;
         head?: never;
@@ -211,52 +30,8 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: number | null;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Verify domain */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message: string;
-                        };
-                    };
-                };
-                /** @description Forbidden - API key doesn't have access to this domain */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                        };
-                    };
-                };
-                /** @description Domain not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Start domain verification */
+        put: operations["verifyDomain"];
         post?: never;
         delete?: never;
         options?: never;
@@ -271,147 +46,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: number | null;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve the domain */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description The ID of the domain
-                             * @example 1
-                             */
-                            id: number;
-                            /**
-                             * @description The name of the domain
-                             * @example example.com
-                             */
-                            name: string;
-                            /**
-                             * @description The ID of the team
-                             * @example 1
-                             */
-                            teamId: number;
-                            /** @enum {string} */
-                            status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
-                            /** @default us-east-1 */
-                            region: string;
-                            /** @default false */
-                            clickTracking: boolean;
-                            /** @default false */
-                            openTracking: boolean;
-                            publicKey: string;
-                            dkimStatus?: string | null;
-                            spfDetails?: string | null;
-                            createdAt: string;
-                            updatedAt: string;
-                            /** @default false */
-                            dmarcAdded: boolean;
-                            /** @default false */
-                            isVerifying: boolean;
-                            errorMessage?: string | null;
-                            subdomain?: string | null;
-                            verificationError?: string | null;
-                            lastCheckedTime?: string | null;
-                            dnsRecords: {
-                                /**
-                                 * @description DNS record type
-                                 * @example TXT
-                                 * @enum {string}
-                                 */
-                                type: "MX" | "TXT";
-                                /**
-                                 * @description DNS record name
-                                 * @example mail
-                                 */
-                                name: string;
-                                /**
-                                 * @description DNS record value
-                                 * @example v=spf1 include:amazonses.com ~all
-                                 */
-                                value: string;
-                                /**
-                                 * @description DNS record TTL
-                                 * @example Auto
-                                 */
-                                ttl: string;
-                                /**
-                                 * @description DNS record priority
-                                 * @example 10
-                                 */
-                                priority?: string | null;
-                                /** @enum {string} */
-                                status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
-                                /** @description Whether the record is recommended */
-                                recommended?: boolean;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
+        /** Get a domain */
+        get: operations["getDomain"];
         put?: never;
         post?: never;
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    id: number | null;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Domain deleted successfully */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            id: number;
-                            success: boolean;
-                            message: string;
-                        };
-                    };
-                };
-                /** @description Forbidden - API key doesn't have access */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                        };
-                    };
-                };
-                /** @description Domain not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Delete a domain */
+        delete: operations["deleteDomain"];
         options?: never;
         head?: never;
         patch?: never;
@@ -424,84 +64,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    emailId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve the email */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            id: string;
-                            teamId: number;
-                            to: string | string[];
-                            replyTo?: string | string[];
-                            cc?: string | string[];
-                            bcc?: string | string[];
-                            from: string;
-                            subject: string;
-                            html: string | null;
-                            text: string | null;
-                            createdAt: string;
-                            updatedAt: string;
-                            emailEvents: {
-                                emailId: string;
-                                /** @enum {string} */
-                                status: "SCHEDULED" | "QUEUED" | "SENT" | "DELIVERY_DELAYED" | "BOUNCED" | "REJECTED" | "RENDERING_FAILURE" | "DELIVERED" | "OPENED" | "CLICKED" | "COMPLAINED" | "FAILED" | "CANCELLED" | "SUPPRESSED";
-                                createdAt: string;
-                                data?: unknown;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
+        /** Get an email */
+        get: operations["getEmail"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    emailId: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        /** Format: date-time */
-                        scheduledAt: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Retrieve the user */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            emailId?: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Reschedule an email */
+        patch: operations["updateEmailSchedule"];
         trace?: never;
     };
     "/v1/emails": {
@@ -511,107 +82,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: {
-                    page?: string;
-                    limit?: string;
-                    startDate?: string;
-                    endDate?: string;
-                    domainId?: string | string[];
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve a list of emails */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            data: {
-                                id: string;
-                                to: string | string[];
-                                replyTo?: string | string[] | unknown;
-                                cc?: string | string[] | unknown;
-                                bcc?: string | string[] | unknown;
-                                from: string;
-                                subject: string;
-                                html: string | null;
-                                text: string | null;
-                                createdAt: string;
-                                updatedAt: string;
-                                /** @enum {string|null} */
-                                latestStatus: "SCHEDULED" | "QUEUED" | "SENT" | "DELIVERY_DELAYED" | "BOUNCED" | "REJECTED" | "RENDERING_FAILURE" | "DELIVERED" | "OPENED" | "CLICKED" | "COMPLAINED" | "FAILED" | "CANCELLED" | "SUPPRESSED" | null;
-                                /** Format: date-time */
-                                scheduledAt: string | null;
-                                domainId: number | null;
-                            }[];
-                            count: number;
-                        };
-                    };
-                };
-            };
-        };
+        /** List emails */
+        get: operations["listEmails"];
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: {
-                    "Idempotency-Key"?: string;
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        to: string | string[];
-                        from: string;
-                        /** @description Optional when templateId is provided */
-                        subject?: string;
-                        /** @description ID of a template from the dashboard */
-                        templateId?: string;
-                        variables?: {
-                            [key: string]: string;
-                        };
-                        replyTo?: string | string[];
-                        cc?: string | string[];
-                        bcc?: string | string[];
-                        text?: string | null;
-                        html?: string | null;
-                        /** @description Custom headers to included with the emails */
-                        headers?: {
-                            [key: string]: string;
-                        };
-                        attachments?: {
-                            filename: string;
-                            content: string;
-                        }[];
-                        /** Format: date-time */
-                        scheduledAt?: string;
-                        inReplyToId?: string | null;
-                    };
-                };
-            };
-            responses: {
-                /** @description Retrieve the user */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            emailId?: string;
-                        };
-                    };
-                };
-            };
-        };
+        /**
+         * Send an email
+         * @description Send now or schedule a message. Provide subject or templateId and at least one of text or html, even with a template. Check delivery separately.
+         */
+        post: operations["sendEmail"];
         delete?: never;
         options?: never;
         head?: never;
@@ -627,62 +105,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: {
-                    "Idempotency-Key"?: string;
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        to: string | string[];
-                        from: string;
-                        /** @description Optional when templateId is provided */
-                        subject?: string;
-                        /** @description ID of a template from the dashboard */
-                        templateId?: string;
-                        variables?: {
-                            [key: string]: string;
-                        };
-                        replyTo?: string | string[];
-                        cc?: string | string[];
-                        bcc?: string | string[];
-                        text?: string | null;
-                        html?: string | null;
-                        /** @description Custom headers to included with the emails */
-                        headers?: {
-                            [key: string]: string;
-                        };
-                        attachments?: {
-                            filename: string;
-                            content: string;
-                        }[];
-                        /** Format: date-time */
-                        scheduledAt?: string;
-                        inReplyToId?: string | null;
-                    }[];
-                };
-            };
-            responses: {
-                /** @description List of successfully created email IDs */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            data: {
-                                emailId: string;
-                            }[];
-                        };
-                    };
-                };
-            };
-        };
+        /**
+         * Send a batch of emails
+         * @description Submit 1–100 messages together. Each needs subject or templateId and at least one of text or html. Use one idempotency key for the entire batch.
+         */
+        post: operations["sendBatchEmails"];
         delete?: never;
         options?: never;
         head?: never;
@@ -698,30 +125,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    emailId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve the user */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            emailId?: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Cancel a scheduled email */
+        post: operations["cancelScheduledEmail"];
         delete?: never;
         options?: never;
         head?: never;
@@ -735,83 +140,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: {
-                    emails?: string;
-                    page?: number;
-                    limit?: number;
-                    ids?: string;
-                };
-                header?: never;
-                path: {
-                    contactBookId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve multiple contacts */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            id: string;
-                            firstName?: string | null;
-                            lastName?: string | null;
-                            email: string;
-                            /** @default true */
-                            subscribed: boolean;
-                            properties: {
-                                [key: string]: string;
-                            };
-                            contactBookId: string;
-                            createdAt: string;
-                            updatedAt: string;
-                        }[];
-                    };
-                };
-            };
-        };
+        /** List contacts */
+        get: operations["listContacts"];
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    contactBookId: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        email: string;
-                        firstName?: string;
-                        lastName?: string;
-                        properties?: {
-                            [key: string]: string;
-                        };
-                        subscribed?: boolean;
-                    };
-                };
-            };
-            responses: {
-                /** @description Retrieve the user */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            contactId?: string;
-                        };
-                    };
-                };
-            };
-        };
+        /**
+         * Create a contact
+         * @description Add a contact to a book or update the existing contact with the same email address.
+         */
+        post: operations["createContact"];
         delete?: never;
         options?: never;
         head?: never;
@@ -825,142 +161,20 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    contactBookId: string;
-                    contactId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve the contact */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            id: string;
-                            firstName?: string | null;
-                            lastName?: string | null;
-                            email: string;
-                            /** @default true */
-                            subscribed: boolean;
-                            properties: {
-                                [key: string]: string;
-                            };
-                            contactBookId: string;
-                            createdAt: string;
-                            updatedAt: string;
-                        };
-                    };
-                };
-            };
-        };
-        put: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    contactBookId: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        email: string;
-                        firstName?: string;
-                        lastName?: string;
-                        properties?: {
-                            [key: string]: string;
-                        };
-                        subscribed?: boolean;
-                    };
-                };
-            };
-            responses: {
-                /** @description Contact upserted successfully */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            contactId: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Get a contact */
+        get: operations["getContact"];
+        /**
+         * Create or update a contact
+         * @description Match by contact book and body email address. The contactId path segment is required for compatibility and does not select the record.
+         */
+        put: operations["upsertContact"];
         post?: never;
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    contactBookId: string;
-                    contactId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Contact deleted successfully */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            success: boolean;
-                        };
-                    };
-                };
-            };
-        };
+        /** Delete a contact */
+        delete: operations["deleteContact"];
         options?: never;
         head?: never;
-        patch: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    contactBookId: string;
-                    contactId: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        firstName?: string;
-                        lastName?: string;
-                        properties?: {
-                            [key: string]: string;
-                        };
-                        subscribed?: boolean;
-                    };
-                };
-            };
-            responses: {
-                /** @description Retrieve the user */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            contactId?: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Update a contact */
+        patch: operations["updateContact"];
         trace?: never;
     };
     "/v1/contactBooks/{contactBookId}/contacts/bulk": {
@@ -972,74 +186,13 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    contactBookId: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        email: string;
-                        firstName?: string;
-                        lastName?: string;
-                        properties?: {
-                            [key: string]: string;
-                        };
-                        subscribed?: boolean;
-                    }[];
-                };
-            };
-            responses: {
-                /** @description Bulk add contacts to a contact book */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            message: string;
-                            count: number;
-                        };
-                    };
-                };
-            };
-        };
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    contactBookId: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        contactIds: string[];
-                    };
-                };
-            };
-            responses: {
-                /** @description Bulk delete contacts from a contact book */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            success: boolean;
-                            count: number;
-                        };
-                    };
-                };
-            };
-        };
+        /**
+         * Add contacts in bulk
+         * @description Queue up to 1,000 contacts for import into one book. The count reflects queued entries.
+         */
+        post: operations["bulkCreateContacts"];
+        /** Delete contacts in bulk */
+        delete: operations["bulkDeleteContacts"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1052,188 +205,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve contact books accessible by the API key */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description The ID of the contact book
-                             * @example clx1234567890
-                             */
-                            id: string;
-                            /**
-                             * @description The name of the contact book
-                             * @example Newsletter Subscribers
-                             */
-                            name: string;
-                            /**
-                             * @description The ID of the team
-                             * @example 1
-                             */
-                            teamId: number;
-                            /**
-                             * @description Custom properties for the contact book
-                             * @example {
-                             *       "customField1": "value1"
-                             *     }
-                             */
-                            properties: {
-                                [key: string]: string;
-                            };
-                            /**
-                             * @description Allowed personalization variables for contacts in this book
-                             * @example [
-                             *       "registrationCode",
-                             *       "company"
-                             *     ]
-                             */
-                            variables: string[];
-                            /**
-                             * @description The emoji associated with the contact book
-                             * @example 📙
-                             */
-                            emoji: string;
-                            /**
-                             * @description Whether double opt-in is enabled for new contacts
-                             * @example true
-                             */
-                            doubleOptInEnabled?: boolean;
-                            /**
-                             * @description From address used for double opt-in emails (must use a verified domain)
-                             * @example Newsletter <hello@example.com>
-                             */
-                            doubleOptInFrom?: string | null;
-                            /**
-                             * @description Subject line used for double opt-in confirmation email
-                             * @example Please confirm your subscription
-                             */
-                            doubleOptInSubject?: string | null;
-                            /** @description Email editor JSON content used for double opt-in confirmation */
-                            doubleOptInContent?: string | null;
-                            /** @description The creation timestamp */
-                            createdAt: string;
-                            /** @description The last update timestamp */
-                            updatedAt: string;
-                            _count?: {
-                                /** @description The number of contacts in the contact book */
-                                contacts: number;
-                            };
-                        }[];
-                    };
-                };
-            };
-        };
+        /** List contact books */
+        get: operations["listContactBooks"];
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        name: string;
-                        emoji?: string;
-                        properties?: {
-                            [key: string]: string;
-                        };
-                        doubleOptInEnabled?: boolean;
-                        doubleOptInFrom?: string | null;
-                        doubleOptInSubject?: string;
-                        doubleOptInContent?: string;
-                        variables?: string[];
-                    };
-                };
-            };
-            responses: {
-                /** @description Create a new contact book */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description The ID of the contact book
-                             * @example clx1234567890
-                             */
-                            id: string;
-                            /**
-                             * @description The name of the contact book
-                             * @example Newsletter Subscribers
-                             */
-                            name: string;
-                            /**
-                             * @description The ID of the team
-                             * @example 1
-                             */
-                            teamId: number;
-                            /**
-                             * @description Custom properties for the contact book
-                             * @example {
-                             *       "customField1": "value1"
-                             *     }
-                             */
-                            properties: {
-                                [key: string]: string;
-                            };
-                            /**
-                             * @description Allowed personalization variables for contacts in this book
-                             * @example [
-                             *       "registrationCode",
-                             *       "company"
-                             *     ]
-                             */
-                            variables: string[];
-                            /**
-                             * @description The emoji associated with the contact book
-                             * @example 📙
-                             */
-                            emoji: string;
-                            /**
-                             * @description Whether double opt-in is enabled for new contacts
-                             * @example true
-                             */
-                            doubleOptInEnabled?: boolean;
-                            /**
-                             * @description From address used for double opt-in emails (must use a verified domain)
-                             * @example Newsletter <hello@example.com>
-                             */
-                            doubleOptInFrom?: string | null;
-                            /**
-                             * @description Subject line used for double opt-in confirmation email
-                             * @example Please confirm your subscription
-                             */
-                            doubleOptInSubject?: string | null;
-                            /** @description Email editor JSON content used for double opt-in confirmation */
-                            doubleOptInContent?: string | null;
-                            /** @description The creation timestamp */
-                            createdAt: string;
-                            /** @description The last update timestamp */
-                            updatedAt: string;
-                            _count?: {
-                                /** @description The number of contacts in the contact book */
-                                contacts: number;
-                            };
-                        };
-                    };
-                };
-            };
-        };
+        /** Create a contact book */
+        post: operations["createContactBook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1247,287 +223,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    contactBookId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve the contact book */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description The ID of the contact book
-                             * @example clx1234567890
-                             */
-                            id: string;
-                            /**
-                             * @description The name of the contact book
-                             * @example Newsletter Subscribers
-                             */
-                            name: string;
-                            /**
-                             * @description The ID of the team
-                             * @example 1
-                             */
-                            teamId: number;
-                            /**
-                             * @description Custom properties for the contact book
-                             * @example {
-                             *       "customField1": "value1"
-                             *     }
-                             */
-                            properties: {
-                                [key: string]: string;
-                            };
-                            /**
-                             * @description Allowed personalization variables for contacts in this book
-                             * @example [
-                             *       "registrationCode",
-                             *       "company"
-                             *     ]
-                             */
-                            variables: string[];
-                            /**
-                             * @description The emoji associated with the contact book
-                             * @example 📙
-                             */
-                            emoji: string;
-                            /**
-                             * @description Whether double opt-in is enabled for new contacts
-                             * @example true
-                             */
-                            doubleOptInEnabled?: boolean;
-                            /**
-                             * @description From address used for double opt-in emails (must use a verified domain)
-                             * @example Newsletter <hello@example.com>
-                             */
-                            doubleOptInFrom?: string | null;
-                            /**
-                             * @description Subject line used for double opt-in confirmation email
-                             * @example Please confirm your subscription
-                             */
-                            doubleOptInSubject?: string | null;
-                            /** @description Email editor JSON content used for double opt-in confirmation */
-                            doubleOptInContent?: string | null;
-                            /** @description The creation timestamp */
-                            createdAt: string;
-                            /** @description The last update timestamp */
-                            updatedAt: string;
-                            _count?: {
-                                /** @description The number of contacts in the contact book */
-                                contacts: number;
-                            };
-                        };
-                    };
-                };
-                /** @description Forbidden - API key doesn't have access to this contact book */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                        };
-                    };
-                };
-                /** @description Contact book not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Get a contact book */
+        get: operations["getContactBook"];
         put?: never;
         post?: never;
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    contactBookId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Contact book deleted successfully */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            id: string;
-                            success: boolean;
-                            message: string;
-                        };
-                    };
-                };
-                /** @description Forbidden - API key doesn't have access */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                        };
-                    };
-                };
-                /** @description Contact book not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Delete a contact book */
+        delete: operations["deleteContactBook"];
         options?: never;
         head?: never;
-        patch: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    contactBookId: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        name?: string;
-                        emoji?: string;
-                        properties?: {
-                            [key: string]: string;
-                        };
-                        doubleOptInEnabled?: boolean;
-                        doubleOptInFrom?: string | null;
-                        doubleOptInSubject?: string;
-                        doubleOptInContent?: string;
-                        variables?: string[];
-                    };
-                };
-            };
-            responses: {
-                /** @description Update the contact book */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /**
-                             * @description The ID of the contact book
-                             * @example clx1234567890
-                             */
-                            id: string;
-                            /**
-                             * @description The name of the contact book
-                             * @example Newsletter Subscribers
-                             */
-                            name: string;
-                            /**
-                             * @description The ID of the team
-                             * @example 1
-                             */
-                            teamId: number;
-                            /**
-                             * @description Custom properties for the contact book
-                             * @example {
-                             *       "customField1": "value1"
-                             *     }
-                             */
-                            properties: {
-                                [key: string]: string;
-                            };
-                            /**
-                             * @description Allowed personalization variables for contacts in this book
-                             * @example [
-                             *       "registrationCode",
-                             *       "company"
-                             *     ]
-                             */
-                            variables: string[];
-                            /**
-                             * @description The emoji associated with the contact book
-                             * @example 📙
-                             */
-                            emoji: string;
-                            /**
-                             * @description Whether double opt-in is enabled for new contacts
-                             * @example true
-                             */
-                            doubleOptInEnabled?: boolean;
-                            /**
-                             * @description From address used for double opt-in emails (must use a verified domain)
-                             * @example Newsletter <hello@example.com>
-                             */
-                            doubleOptInFrom?: string | null;
-                            /**
-                             * @description Subject line used for double opt-in confirmation email
-                             * @example Please confirm your subscription
-                             */
-                            doubleOptInSubject?: string | null;
-                            /** @description Email editor JSON content used for double opt-in confirmation */
-                            doubleOptInContent?: string | null;
-                            /** @description The creation timestamp */
-                            createdAt: string;
-                            /** @description The last update timestamp */
-                            updatedAt: string;
-                            _count?: {
-                                /** @description The number of contacts in the contact book */
-                                contacts: number;
-                            };
-                        };
-                    };
-                };
-                /** @description Forbidden - API key doesn't have access to this contact book */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                        };
-                    };
-                };
-                /** @description Contact book not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Update a contact book */
+        patch: operations["updateContactBook"];
         trace?: never;
     };
     "/v1/campaigns": {
@@ -1537,119 +242,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: {
-                    page?: string;
-                    status?: "DRAFT" | "SCHEDULED" | "RUNNING" | "PAUSED" | "SENT";
-                    search?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Get list of campaigns */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            campaigns: {
-                                id: string;
-                                name: string;
-                                from: string;
-                                subject: string;
-                                /** Format: date-time */
-                                createdAt: string;
-                                /** Format: date-time */
-                                updatedAt: string;
-                                status: string;
-                                /** Format: date-time */
-                                scheduledAt: string | null;
-                                total: number;
-                                sent: number;
-                                delivered: number;
-                                unsubscribed: number;
-                            }[];
-                            totalPage: number;
-                        };
-                    };
-                };
-            };
-        };
+        /** List campaigns */
+        get: operations["listCampaigns"];
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        name: string;
-                        from: string;
-                        subject: string;
-                        previewText?: string;
-                        contactBookId: string;
-                        content?: string;
-                        html?: string;
-                        replyTo?: string | string[];
-                        cc?: string | string[];
-                        bcc?: string | string[];
-                        sendNow?: boolean;
-                        /** @description Timestamp in ISO 8601 format or natural language (e.g., 'tomorrow 9am', 'next monday 10:30') */
-                        scheduledAt?: string;
-                        batchSize?: number;
-                    };
-                };
-            };
-            responses: {
-                /** @description Create a campaign */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            id: string;
-                            name: string;
-                            from: string;
-                            subject: string;
-                            previewText: string | null;
-                            contactBookId: string | null;
-                            html: string | null;
-                            content: string | null;
-                            status: string;
-                            /** Format: date-time */
-                            scheduledAt: string | null;
-                            batchSize: number;
-                            batchWindowMinutes: number;
-                            total: number;
-                            sent: number;
-                            delivered: number;
-                            opened: number;
-                            clicked: number;
-                            unsubscribed: number;
-                            bounced: number;
-                            hardBounced: number;
-                            complained: number;
-                            replyTo: string[];
-                            cc: string[];
-                            bcc: string[];
-                            /** Format: date-time */
-                            createdAt: string;
-                            /** Format: date-time */
-                            updatedAt: string;
-                        };
-                    };
-                };
-            };
-        };
+        /**
+         * Create a campaign
+         * @description Create a draft, send now or schedule a campaign. Include content or html with an unsubscribe placeholder even for drafts.
+         */
+        post: operations["createCampaign"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1663,112 +263,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    campaignId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Get campaign details */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            id: string;
-                            name: string;
-                            from: string;
-                            subject: string;
-                            previewText: string | null;
-                            contactBookId: string | null;
-                            html: string | null;
-                            content: string | null;
-                            status: string;
-                            /** Format: date-time */
-                            scheduledAt: string | null;
-                            batchSize: number;
-                            batchWindowMinutes: number;
-                            total: number;
-                            sent: number;
-                            delivered: number;
-                            opened: number;
-                            clicked: number;
-                            unsubscribed: number;
-                            bounced: number;
-                            hardBounced: number;
-                            complained: number;
-                            replyTo: string[];
-                            cc: string[];
-                            bcc: string[];
-                            /** Format: date-time */
-                            createdAt: string;
-                            /** Format: date-time */
-                            updatedAt: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Get a campaign */
+        get: operations["getCampaign"];
         put?: never;
         post?: never;
-        delete: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    campaignId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Delete campaign */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            id: string;
-                            name: string;
-                            from: string;
-                            subject: string;
-                            previewText: string | null;
-                            contactBookId: string | null;
-                            html: string | null;
-                            content: string | null;
-                            status: string;
-                            /** Format: date-time */
-                            scheduledAt: string | null;
-                            batchSize: number;
-                            batchWindowMinutes: number;
-                            total: number;
-                            sent: number;
-                            delivered: number;
-                            opened: number;
-                            clicked: number;
-                            unsubscribed: number;
-                            bounced: number;
-                            hardBounced: number;
-                            complained: number;
-                            replyTo: string[];
-                            cc: string[];
-                            bcc: string[];
-                            /** Format: date-time */
-                            createdAt: string;
-                            /** Format: date-time */
-                            updatedAt: string;
-                        };
-                    };
-                };
-            };
-        };
+        /** Delete a campaign */
+        delete: operations["deleteCampaign"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1783,38 +283,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    campaignId: string;
-                };
-                cookie?: never;
-            };
-            requestBody: {
-                content: {
-                    "application/json": {
-                        /** @description Timestamp in ISO 8601 format or natural language (e.g., 'tomorrow 9am', 'next monday 10:30') */
-                        scheduledAt?: string;
-                        batchSize?: number;
-                    };
-                };
-            };
-            responses: {
-                /** @description Schedule a campaign */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            success: boolean;
-                        };
-                    };
-                };
-            };
-        };
+        /** Schedule a campaign */
+        post: operations["scheduleCampaign"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1830,30 +300,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    campaignId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Pause a campaign */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            success: boolean;
-                        };
-                    };
-                };
-            };
-        };
+        /** Pause a campaign */
+        post: operations["pauseCampaign"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1869,30 +317,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path: {
-                    campaignId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Resume a campaign */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            success: boolean;
-                        };
-                    };
-                };
-            };
-        };
+        /** Resume a campaign */
+        post: operations["resumeCampaign"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1906,47 +332,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: {
-                    days?: "7" | "30";
-                    domainId?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve email time series data */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            result: {
-                                date: string;
-                                sent: number;
-                                delivered: number;
-                                opened: number;
-                                clicked: number;
-                                bounced: number;
-                                complained: number;
-                            }[];
-                            totalCounts: {
-                                sent: number;
-                                delivered: number;
-                                opened: number;
-                                clicked: number;
-                                bounced: number;
-                                complained: number;
-                            };
-                        };
-                    };
-                };
-            };
-        };
+        /** Get email activity over time */
+        get: operations["getEmailTimeSeries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1962,34 +349,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: {
-            parameters: {
-                query?: {
-                    domainId?: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Retrieve reputation metrics data */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            delivered: number;
-                            hardBounced: number;
-                            complained: number;
-                            bounceRate: number;
-                            complaintRate: number;
-                        };
-                    };
-                };
-            };
-        };
+        /** Get reputation metrics */
+        get: operations["getReputationMetrics"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2001,12 +362,1919 @@ export interface paths {
 }
 export type webhooks = Record<string, never>;
 export interface components {
-    schemas: never;
-    responses: never;
+    schemas: {
+        ApiError: {
+            error: {
+                code: string;
+                message: string;
+            };
+        };
+        ValidationError: {
+            /** @enum {boolean} */
+            success: false;
+            error: {
+                issues: {
+                    message: string;
+                }[];
+            };
+        };
+    };
+    responses: {
+        /** @description Invalid request or resource state. Schema validation failures include an issues array. */
+        BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"] | components["schemas"]["ValidationError"];
+            };
+        };
+        /** @description Missing authorization token. */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description Invalid API key or insufficient permissions. */
+        Forbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description Resource not found or outside the API key's scope. */
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description The resource already exists. */
+        Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description The key is in use or the request body changed (NOT_UNIQUE). Retry only the original request after it finishes. */
+        IdempotencyConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description Cloud team rate limit exceeded. Wait Retry-After seconds before retrying. */
+        RateLimited: {
+            headers: {
+                /** @description Seconds to wait */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description Unexpected server error. */
+        InternalError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+    };
     parameters: never;
     requestBodies: never;
     headers: never;
     pathItems: never;
 }
 export type $defs = Record<string, never>;
-export type operations = Record<string, never>;
+export interface operations {
+    listDomains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retrieve domains accessible by the API key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description The ID of the domain
+                         * @example 1
+                         */
+                        id: number;
+                        /**
+                         * @description The name of the domain
+                         * @example example.com
+                         */
+                        name: string;
+                        /**
+                         * @description The ID of the team
+                         * @example 1
+                         */
+                        teamId: number;
+                        /** @enum {string} */
+                        status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
+                        /** @default us-east-1 */
+                        region: string;
+                        /** @default false */
+                        clickTracking: boolean;
+                        /** @default false */
+                        openTracking: boolean;
+                        publicKey: string;
+                        dkimStatus?: string | null;
+                        spfDetails?: string | null;
+                        createdAt: string;
+                        updatedAt: string;
+                        /** @default false */
+                        dmarcAdded: boolean;
+                        /** @default false */
+                        isVerifying: boolean;
+                        errorMessage?: string | null;
+                        subdomain?: string | null;
+                        verificationError?: string | null;
+                        lastCheckedTime?: string | null;
+                        dnsRecords: {
+                            /**
+                             * @description DNS record type
+                             * @example TXT
+                             * @enum {string}
+                             */
+                            type: "MX" | "TXT";
+                            /**
+                             * @description DNS record name
+                             * @example mail
+                             */
+                            name: string;
+                            /**
+                             * @description DNS record value
+                             * @example v=spf1 include:amazonses.com ~all
+                             */
+                            value: string;
+                            /**
+                             * @description DNS record TTL
+                             * @example Auto
+                             */
+                            ttl: string;
+                            /**
+                             * @description DNS record priority
+                             * @example 10
+                             */
+                            priority?: string | null;
+                            /** @enum {string} */
+                            status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
+                            /** @description Whether the record is recommended */
+                            recommended?: boolean;
+                        }[];
+                    }[];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    region: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Create a new domain */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description The ID of the domain
+                         * @example 1
+                         */
+                        id: number;
+                        /**
+                         * @description The name of the domain
+                         * @example example.com
+                         */
+                        name: string;
+                        /**
+                         * @description The ID of the team
+                         * @example 1
+                         */
+                        teamId: number;
+                        /** @enum {string} */
+                        status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
+                        /** @default us-east-1 */
+                        region: string;
+                        /** @default false */
+                        clickTracking: boolean;
+                        /** @default false */
+                        openTracking: boolean;
+                        publicKey: string;
+                        dkimStatus?: string | null;
+                        spfDetails?: string | null;
+                        createdAt: string;
+                        updatedAt: string;
+                        /** @default false */
+                        dmarcAdded: boolean;
+                        /** @default false */
+                        isVerifying: boolean;
+                        errorMessage?: string | null;
+                        subdomain?: string | null;
+                        verificationError?: string | null;
+                        lastCheckedTime?: string | null;
+                        dnsRecords: {
+                            /**
+                             * @description DNS record type
+                             * @example TXT
+                             * @enum {string}
+                             */
+                            type: "MX" | "TXT";
+                            /**
+                             * @description DNS record name
+                             * @example mail
+                             */
+                            name: string;
+                            /**
+                             * @description DNS record value
+                             * @example v=spf1 include:amazonses.com ~all
+                             */
+                            value: string;
+                            /**
+                             * @description DNS record TTL
+                             * @example Auto
+                             */
+                            ttl: string;
+                            /**
+                             * @description DNS record priority
+                             * @example 10
+                             */
+                            priority?: string | null;
+                            /** @enum {string} */
+                            status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
+                            /** @description Whether the record is recommended */
+                            recommended?: boolean;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    verifyDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verify domain */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Missing or inaccessible domain. This endpoint returns a string in error. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        error: string;
+                    };
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retrieve the domain */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description The ID of the domain
+                         * @example 1
+                         */
+                        id: number;
+                        /**
+                         * @description The name of the domain
+                         * @example example.com
+                         */
+                        name: string;
+                        /**
+                         * @description The ID of the team
+                         * @example 1
+                         */
+                        teamId: number;
+                        /** @enum {string} */
+                        status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
+                        /** @default us-east-1 */
+                        region: string;
+                        /** @default false */
+                        clickTracking: boolean;
+                        /** @default false */
+                        openTracking: boolean;
+                        publicKey: string;
+                        dkimStatus?: string | null;
+                        spfDetails?: string | null;
+                        createdAt: string;
+                        updatedAt: string;
+                        /** @default false */
+                        dmarcAdded: boolean;
+                        /** @default false */
+                        isVerifying: boolean;
+                        errorMessage?: string | null;
+                        subdomain?: string | null;
+                        verificationError?: string | null;
+                        lastCheckedTime?: string | null;
+                        dnsRecords: {
+                            /**
+                             * @description DNS record type
+                             * @example TXT
+                             * @enum {string}
+                             */
+                            type: "MX" | "TXT";
+                            /**
+                             * @description DNS record name
+                             * @example mail
+                             */
+                            name: string;
+                            /**
+                             * @description DNS record value
+                             * @example v=spf1 include:amazonses.com ~all
+                             */
+                            value: string;
+                            /**
+                             * @description DNS record TTL
+                             * @example Auto
+                             */
+                            ttl: string;
+                            /**
+                             * @description DNS record priority
+                             * @example 10
+                             */
+                            priority?: string | null;
+                            /** @enum {string} */
+                            status: "NOT_STARTED" | "PENDING" | "SUCCESS" | "FAILED" | "TEMPORARY_FAILURE";
+                            /** @description Whether the record is recommended */
+                            recommended?: boolean;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Domain deleted successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: number;
+                        success: boolean;
+                        message: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                emailId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retrieve the email */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        teamId: number;
+                        to: string | string[];
+                        replyTo?: string | string[];
+                        cc?: string | string[];
+                        bcc?: string | string[];
+                        from: string;
+                        subject: string;
+                        html: string | null;
+                        text: string | null;
+                        createdAt: string;
+                        updatedAt: string;
+                        emailEvents: {
+                            emailId: string;
+                            /** @enum {string} */
+                            status: "SCHEDULED" | "QUEUED" | "SENT" | "DELIVERY_DELAYED" | "BOUNCED" | "REJECTED" | "RENDERING_FAILURE" | "DELIVERED" | "OPENED" | "CLICKED" | "COMPLAINED" | "FAILED" | "CANCELLED" | "SUPPRESSED";
+                            createdAt: string;
+                            data?: unknown;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateEmailSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                emailId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    scheduledAt: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Email rescheduled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        emailId?: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listEmails: {
+        parameters: {
+            query?: {
+                page?: string;
+                limit?: string;
+                startDate?: string;
+                endDate?: string;
+                domainId?: string | string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retrieve a list of emails */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            id: string;
+                            to: string | string[];
+                            replyTo?: string | string[] | unknown;
+                            cc?: string | string[] | unknown;
+                            bcc?: string | string[] | unknown;
+                            from: string;
+                            subject: string;
+                            html: string | null;
+                            text: string | null;
+                            createdAt: string;
+                            updatedAt: string;
+                            /** @enum {string|null} */
+                            latestStatus: "SCHEDULED" | "QUEUED" | "SENT" | "DELIVERY_DELAYED" | "BOUNCED" | "REJECTED" | "RENDERING_FAILURE" | "DELIVERED" | "OPENED" | "CLICKED" | "COMPLAINED" | "FAILED" | "CANCELLED" | "SUPPRESSED" | null;
+                            /** Format: date-time */
+                            scheduledAt: string | null;
+                            domainId: number | null;
+                        }[];
+                        count: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    sendEmail: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    to: string | string[];
+                    from: string;
+                    /** @description Optional when templateId is provided */
+                    subject?: string;
+                    /** @description ID of a template from the dashboard */
+                    templateId?: string;
+                    variables?: {
+                        [key: string]: string;
+                    };
+                    replyTo?: string | string[];
+                    cc?: string | string[];
+                    bcc?: string | string[];
+                    text?: string | null;
+                    html?: string | null;
+                    /** @description Custom headers. Reserved names and unsafe values are filtered. */
+                    headers?: {
+                        [key: string]: string;
+                    };
+                    attachments?: {
+                        filename: string;
+                        content: string;
+                    }[];
+                    /** Format: date-time */
+                    scheduledAt?: string;
+                    inReplyToId?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Email accepted for processing */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        emailId?: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["IdempotencyConflict"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    sendBatchEmails: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    to: string | string[];
+                    from: string;
+                    /** @description Optional when templateId is provided */
+                    subject?: string;
+                    /** @description ID of a template from the dashboard */
+                    templateId?: string;
+                    variables?: {
+                        [key: string]: string;
+                    };
+                    replyTo?: string | string[];
+                    cc?: string | string[];
+                    bcc?: string | string[];
+                    text?: string | null;
+                    html?: string | null;
+                    /** @description Custom headers. Reserved names and unsafe values are filtered. */
+                    headers?: {
+                        [key: string]: string;
+                    };
+                    attachments?: {
+                        filename: string;
+                        content: string;
+                    }[];
+                    /** Format: date-time */
+                    scheduledAt?: string;
+                    inReplyToId?: string | null;
+                }[];
+            };
+        };
+        responses: {
+            /** @description List of successfully created email IDs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            emailId: string;
+                        }[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["IdempotencyConflict"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    cancelScheduledEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                emailId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Scheduled email cancelled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        emailId?: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listContacts: {
+        parameters: {
+            query?: {
+                emails?: string;
+                page?: number;
+                limit?: number;
+                ids?: string;
+            };
+            header?: never;
+            path: {
+                contactBookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retrieve multiple contacts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        firstName?: string | null;
+                        lastName?: string | null;
+                        email: string;
+                        /** @default true */
+                        subscribed: boolean;
+                        properties: {
+                            [key: string]: string;
+                        };
+                        contactBookId: string;
+                        createdAt: string;
+                        updatedAt: string;
+                    }[];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contactBookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    firstName?: string;
+                    lastName?: string;
+                    properties?: {
+                        [key: string]: string;
+                    };
+                    subscribed?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Contact created or updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        contactId?: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contactBookId: string;
+                contactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retrieve the contact */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        firstName?: string | null;
+                        lastName?: string | null;
+                        email: string;
+                        /** @default true */
+                        subscribed: boolean;
+                        properties: {
+                            [key: string]: string;
+                        };
+                        contactBookId: string;
+                        createdAt: string;
+                        updatedAt: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    upsertContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contactId: string;
+                contactBookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    firstName?: string;
+                    lastName?: string;
+                    properties?: {
+                        [key: string]: string;
+                    };
+                    subscribed?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Contact upserted successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        contactId: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contactBookId: string;
+                contactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Contact deleted successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contactBookId: string;
+                contactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    firstName?: string;
+                    lastName?: string;
+                    properties?: {
+                        [key: string]: string;
+                    };
+                    subscribed?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Contact updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        contactId?: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkCreateContacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contactBookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    firstName?: string;
+                    lastName?: string;
+                    properties?: {
+                        [key: string]: string;
+                    };
+                    subscribed?: boolean;
+                }[];
+            };
+        };
+        responses: {
+            /** @description Bulk add contacts to a contact book */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                        count: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    bulkDeleteContacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contactBookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    contactIds: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Bulk delete contacts from a contact book */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success: boolean;
+                        count: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listContactBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retrieve contact books accessible by the API key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description The ID of the contact book
+                         * @example clx1234567890
+                         */
+                        id: string;
+                        /**
+                         * @description The name of the contact book
+                         * @example Newsletter Subscribers
+                         */
+                        name: string;
+                        /**
+                         * @description The ID of the team
+                         * @example 1
+                         */
+                        teamId: number;
+                        /**
+                         * @description Custom properties for the contact book
+                         * @example {
+                         *       "customField1": "value1"
+                         *     }
+                         */
+                        properties: {
+                            [key: string]: string;
+                        };
+                        /**
+                         * @description Allowed personalization variables for contacts in this book
+                         * @example [
+                         *       "registrationCode",
+                         *       "company"
+                         *     ]
+                         */
+                        variables: string[];
+                        /**
+                         * @description The emoji associated with the contact book
+                         * @example 📙
+                         */
+                        emoji: string;
+                        /**
+                         * @description Whether double opt-in is enabled for new contacts
+                         * @example true
+                         */
+                        doubleOptInEnabled?: boolean;
+                        /**
+                         * @description From address used for double opt-in emails (must use a verified domain)
+                         * @example Newsletter <hello@example.com>
+                         */
+                        doubleOptInFrom?: string | null;
+                        /**
+                         * @description Subject line used for double opt-in confirmation email
+                         * @example Please confirm your subscription
+                         */
+                        doubleOptInSubject?: string | null;
+                        /** @description Email editor JSON content used for double opt-in confirmation */
+                        doubleOptInContent?: string | null;
+                        /** @description The creation timestamp */
+                        createdAt: string;
+                        /** @description The last update timestamp */
+                        updatedAt: string;
+                        _count?: {
+                            /** @description The number of contacts in the contact book */
+                            contacts: number;
+                        };
+                    }[];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createContactBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    emoji?: string;
+                    properties?: {
+                        [key: string]: string;
+                    };
+                    doubleOptInEnabled?: boolean;
+                    doubleOptInFrom?: string | null;
+                    doubleOptInSubject?: string;
+                    doubleOptInContent?: string;
+                    variables?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Create a new contact book */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description The ID of the contact book
+                         * @example clx1234567890
+                         */
+                        id: string;
+                        /**
+                         * @description The name of the contact book
+                         * @example Newsletter Subscribers
+                         */
+                        name: string;
+                        /**
+                         * @description The ID of the team
+                         * @example 1
+                         */
+                        teamId: number;
+                        /**
+                         * @description Custom properties for the contact book
+                         * @example {
+                         *       "customField1": "value1"
+                         *     }
+                         */
+                        properties: {
+                            [key: string]: string;
+                        };
+                        /**
+                         * @description Allowed personalization variables for contacts in this book
+                         * @example [
+                         *       "registrationCode",
+                         *       "company"
+                         *     ]
+                         */
+                        variables: string[];
+                        /**
+                         * @description The emoji associated with the contact book
+                         * @example 📙
+                         */
+                        emoji: string;
+                        /**
+                         * @description Whether double opt-in is enabled for new contacts
+                         * @example true
+                         */
+                        doubleOptInEnabled?: boolean;
+                        /**
+                         * @description From address used for double opt-in emails (must use a verified domain)
+                         * @example Newsletter <hello@example.com>
+                         */
+                        doubleOptInFrom?: string | null;
+                        /**
+                         * @description Subject line used for double opt-in confirmation email
+                         * @example Please confirm your subscription
+                         */
+                        doubleOptInSubject?: string | null;
+                        /** @description Email editor JSON content used for double opt-in confirmation */
+                        doubleOptInContent?: string | null;
+                        /** @description The creation timestamp */
+                        createdAt: string;
+                        /** @description The last update timestamp */
+                        updatedAt: string;
+                        _count?: {
+                            /** @description The number of contacts in the contact book */
+                            contacts: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getContactBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contactBookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retrieve the contact book */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description The ID of the contact book
+                         * @example clx1234567890
+                         */
+                        id: string;
+                        /**
+                         * @description The name of the contact book
+                         * @example Newsletter Subscribers
+                         */
+                        name: string;
+                        /**
+                         * @description The ID of the team
+                         * @example 1
+                         */
+                        teamId: number;
+                        /**
+                         * @description Custom properties for the contact book
+                         * @example {
+                         *       "customField1": "value1"
+                         *     }
+                         */
+                        properties: {
+                            [key: string]: string;
+                        };
+                        /**
+                         * @description Allowed personalization variables for contacts in this book
+                         * @example [
+                         *       "registrationCode",
+                         *       "company"
+                         *     ]
+                         */
+                        variables: string[];
+                        /**
+                         * @description The emoji associated with the contact book
+                         * @example 📙
+                         */
+                        emoji: string;
+                        /**
+                         * @description Whether double opt-in is enabled for new contacts
+                         * @example true
+                         */
+                        doubleOptInEnabled?: boolean;
+                        /**
+                         * @description From address used for double opt-in emails (must use a verified domain)
+                         * @example Newsletter <hello@example.com>
+                         */
+                        doubleOptInFrom?: string | null;
+                        /**
+                         * @description Subject line used for double opt-in confirmation email
+                         * @example Please confirm your subscription
+                         */
+                        doubleOptInSubject?: string | null;
+                        /** @description Email editor JSON content used for double opt-in confirmation */
+                        doubleOptInContent?: string | null;
+                        /** @description The creation timestamp */
+                        createdAt: string;
+                        /** @description The last update timestamp */
+                        updatedAt: string;
+                        _count?: {
+                            /** @description The number of contacts in the contact book */
+                            contacts: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteContactBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contactBookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Contact book deleted successfully */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        success: boolean;
+                        message: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateContactBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                contactBookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name?: string;
+                    emoji?: string;
+                    properties?: {
+                        [key: string]: string;
+                    };
+                    doubleOptInEnabled?: boolean;
+                    doubleOptInFrom?: string | null;
+                    doubleOptInSubject?: string;
+                    doubleOptInContent?: string;
+                    variables?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Update the contact book */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * @description The ID of the contact book
+                         * @example clx1234567890
+                         */
+                        id: string;
+                        /**
+                         * @description The name of the contact book
+                         * @example Newsletter Subscribers
+                         */
+                        name: string;
+                        /**
+                         * @description The ID of the team
+                         * @example 1
+                         */
+                        teamId: number;
+                        /**
+                         * @description Custom properties for the contact book
+                         * @example {
+                         *       "customField1": "value1"
+                         *     }
+                         */
+                        properties: {
+                            [key: string]: string;
+                        };
+                        /**
+                         * @description Allowed personalization variables for contacts in this book
+                         * @example [
+                         *       "registrationCode",
+                         *       "company"
+                         *     ]
+                         */
+                        variables: string[];
+                        /**
+                         * @description The emoji associated with the contact book
+                         * @example 📙
+                         */
+                        emoji: string;
+                        /**
+                         * @description Whether double opt-in is enabled for new contacts
+                         * @example true
+                         */
+                        doubleOptInEnabled?: boolean;
+                        /**
+                         * @description From address used for double opt-in emails (must use a verified domain)
+                         * @example Newsletter <hello@example.com>
+                         */
+                        doubleOptInFrom?: string | null;
+                        /**
+                         * @description Subject line used for double opt-in confirmation email
+                         * @example Please confirm your subscription
+                         */
+                        doubleOptInSubject?: string | null;
+                        /** @description Email editor JSON content used for double opt-in confirmation */
+                        doubleOptInContent?: string | null;
+                        /** @description The creation timestamp */
+                        createdAt: string;
+                        /** @description The last update timestamp */
+                        updatedAt: string;
+                        _count?: {
+                            /** @description The number of contacts in the contact book */
+                            contacts: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listCampaigns: {
+        parameters: {
+            query?: {
+                page?: string;
+                status?: "DRAFT" | "SCHEDULED" | "RUNNING" | "PAUSED" | "SENT";
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Get list of campaigns */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        campaigns: {
+                            id: string;
+                            name: string;
+                            from: string;
+                            subject: string;
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** Format: date-time */
+                            updatedAt: string;
+                            status: string;
+                            /** Format: date-time */
+                            scheduledAt: string | null;
+                            total: number;
+                            sent: number;
+                            delivered: number;
+                            unsubscribed: number;
+                        }[];
+                        totalPage: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createCampaign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    from: string;
+                    subject: string;
+                    previewText?: string;
+                    contactBookId: string;
+                    content?: string;
+                    html?: string;
+                    replyTo?: string | string[];
+                    cc?: string | string[];
+                    bcc?: string | string[];
+                    sendNow?: boolean;
+                    /** @description Timestamp in ISO 8601 format or natural language (e.g., 'tomorrow 9am', 'next monday 10:30') */
+                    scheduledAt?: string;
+                    batchSize?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Create a campaign */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        name: string;
+                        from: string;
+                        subject: string;
+                        previewText: string | null;
+                        contactBookId: string | null;
+                        html: string | null;
+                        content: string | null;
+                        status: string;
+                        /** Format: date-time */
+                        scheduledAt: string | null;
+                        batchSize: number;
+                        batchWindowMinutes: number;
+                        total: number;
+                        sent: number;
+                        delivered: number;
+                        opened: number;
+                        clicked: number;
+                        unsubscribed: number;
+                        bounced: number;
+                        hardBounced: number;
+                        complained: number;
+                        replyTo: string[];
+                        cc: string[];
+                        bcc: string[];
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getCampaign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaignId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Get campaign details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        name: string;
+                        from: string;
+                        subject: string;
+                        previewText: string | null;
+                        contactBookId: string | null;
+                        html: string | null;
+                        content: string | null;
+                        status: string;
+                        /** Format: date-time */
+                        scheduledAt: string | null;
+                        batchSize: number;
+                        batchWindowMinutes: number;
+                        total: number;
+                        sent: number;
+                        delivered: number;
+                        opened: number;
+                        clicked: number;
+                        unsubscribed: number;
+                        bounced: number;
+                        hardBounced: number;
+                        complained: number;
+                        replyTo: string[];
+                        cc: string[];
+                        bcc: string[];
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteCampaign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaignId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Delete campaign */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        id: string;
+                        name: string;
+                        from: string;
+                        subject: string;
+                        previewText: string | null;
+                        contactBookId: string | null;
+                        html: string | null;
+                        content: string | null;
+                        status: string;
+                        /** Format: date-time */
+                        scheduledAt: string | null;
+                        batchSize: number;
+                        batchWindowMinutes: number;
+                        total: number;
+                        sent: number;
+                        delivered: number;
+                        opened: number;
+                        clicked: number;
+                        unsubscribed: number;
+                        bounced: number;
+                        hardBounced: number;
+                        complained: number;
+                        replyTo: string[];
+                        cc: string[];
+                        bcc: string[];
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    scheduleCampaign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaignId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Timestamp in ISO 8601 format or natural language (e.g., 'tomorrow 9am', 'next monday 10:30') */
+                    scheduledAt?: string;
+                    batchSize?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Schedule a campaign */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    pauseCampaign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaignId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pause a campaign */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    resumeCampaign: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campaignId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resume a campaign */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        success: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getEmailTimeSeries: {
+        parameters: {
+            query?: {
+                days?: "7" | "30";
+                domainId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retrieve email time series data */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        result: {
+                            date: string;
+                            sent: number;
+                            delivered: number;
+                            opened: number;
+                            clicked: number;
+                            bounced: number;
+                            complained: number;
+                        }[];
+                        totalCounts: {
+                            sent: number;
+                            delivered: number;
+                            opened: number;
+                            clicked: number;
+                            bounced: number;
+                            complained: number;
+                        };
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    getReputationMetrics: {
+        parameters: {
+            query?: {
+                domainId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retrieve reputation metrics data */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        delivered: number;
+                        hardBounced: number;
+                        complained: number;
+                        bounceRate: number;
+                        complaintRate: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+}

@@ -1,22 +1,25 @@
+import { domainParams } from "~/server/public-api/schemas/domain-params";
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { db } from "~/server/db";
 
 const route = createRoute({
+  operationId: "verifyDomain",
+  summary: "Start domain verification",
+  security: bearerSecurity,
   method: "put",
   path: "/v1/domains/{id}/verify",
   request: {
-    params: z.object({
-      id: z.coerce.number().openapi({
-        param: {
-          name: "id",
-          in: "path",
-        },
-        example: 1,
-      }),
-    }),
+    params: domainParams,
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
     200: {
       content: {
         "application/json": {
@@ -27,16 +30,6 @@ const route = createRoute({
       },
       description: "Verify domain",
     },
-    403: {
-      content: {
-        "application/json": {
-          schema: z.object({
-            error: z.string(),
-          }),
-        },
-      },
-      description: "Forbidden - API key doesn't have access to this domain",
-    },
     404: {
       content: {
         "application/json": {
@@ -45,7 +38,7 @@ const route = createRoute({
           }),
         },
       },
-      description: "Domain not found",
+      description: "Missing or inaccessible domain. This endpoint returns a string in error.",
     },
   },
 });

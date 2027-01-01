@@ -1,13 +1,68 @@
 ---
 title: "Changelog"
-description: "Product updates and announcements from Unsend"
+description: "Release highlights for useSend, including API, SDK, delivery and self-hosting changes."
 ---
 
+<Update label="December 17, 2026" description="v1.11.1">
+
+- `SENDING` API keys are limited to single and batch sends. Use a `FULL` key to look up messages. [Review API permissions](/api-reference/introduction).
+- Updated email sign-in codes and account activity checks. Improved log privacy and unsubscribe link tracking.
+- Fixed domain deletion when the identity had already been removed from SES.
+
+</Update>
+
+<Update label="December 12, 2026" description="v1.11.0">
+
+- Transient SES send failures are retried. Campaigns can continue after a batch fails, and **Retry** now works for webhook calls that exhausted their attempts.
+- Email content cleanup runs in batches. Sign-in messages no longer retain their contents in the self-hosted team email log.
+- Domain restrictions on API keys apply to double opt-in senders. Teams receive notifications when a campaign is held for review.
+
+</Update>
+
+<Update label="November 2026" description="v1.10.1 – v1.10.4">
+
+- **v1.10.4:** Updated API and editor dependencies and made SMTP builds use the workspace lockfile.
+- **v1.10.3:** Updated the Node.js versions used by Docker images and hosted builds. Improved enforcement of plan limits during concurrent requests.
+- **v1.10.2:** Moved release image builds to GitHub-hosted runners.
+- **v1.10.1:** Added SNS signature checks for SES callbacks, SMTP certificate reloading and domain-scoped access checks for campaigns and domain creation. Restricted self-hosted admin routes to the instance admin.
+
+</Update>
+
+<Update label="October 26, 2026" description="v1.10.0">
+
+The production Compose stack now uses RustFS for image storage. Review the [storage upgrade steps](/self-hosting/overview#upgrading-from-the-minio-setup) if you previously configured MinIO uploads. The app container now stops if startup migrations fail.
+
+</Update>
+
+<Update label="August 2026" description="v1.9.7 – v1.9.8">
+
+- **v1.9.8:** Added text-only previews, fixed SMTP Bcc handling and extended email content cleanup to attachments and headers.
+- **v1.9.7:** Fixed campaign batch job IDs and preserved safe custom headers through the SMTP proxy.
+
+</Update>
+
+<Update label="July 2026" description="v1.9.5 – v1.9.6">
+
+- **v1.9.6:** Added the campaign unsubscribe variable, improved SES region validation and fixed duplicate engagement usage in the dashboard.
+- **v1.9.5:** Restricted new self-hosted registrations, added an unsubscribe confirmation step and surfaced failed campaign recipients.
+
+</Update>
+
+<Update label="May 2026" description="v1.9.3 – v1.9.4">
+
+- **v1.9.4:** The SMTP proxy now forwards attachments.
+- **v1.9.3:** Added support for standard AWS credential variables and the default credential chain. Campaign subjects now support contact variables.
+
+</Update>
+
+<Update label="March 2026" description="v1.9.1 – v1.9.2">
+
+- **v1.9.2:** Updated dashboard charts and added domain verification follow-ups.
+- **v1.9.1:** Added contact-book variables for campaign personalization and multi-domain webhook filters.
+
+</Update>
+
 <Update label="March 2026" description="v1.9.0">
-
-### Campaign Personalization with Contact Books
-
-Campaigns now support contact-book variables for personalization, so you can tailor each message with richer subscriber data.
 
 ### Double Opt-In Customization
 
@@ -17,13 +72,9 @@ Double opt-in now supports customizable confirmation flows and copy, making it e
 
 Contact book support has been expanded in the SDK, dashboard analytics is now available in both the public API and SDK, and a public endpoint to delete campaigns has been added.
 
-### Webhook Filtering by Domain
-
-Webhooks now support multi-domain filtering, making it easier to route, monitor, and manage events across different projects.
-
 </Update>
 
-<Update label="February 2025" description="v1.8.0">
+<Update label="February 2026" description="v1.8.0">
 
 <Frame>
   <img src="/images/changelog/webhook.png" alt="Schedule Campaigns" />
@@ -39,7 +90,7 @@ Manage your contact books programmatically with the new public API. Create, upda
 
 ### Idempotency Support
 
-API requests now support idempotency keys, ensuring safe retries without duplicate sends.
+Single and batch email sends support idempotency keys for safe retries.
 
 ### Other improvements
 
@@ -49,7 +100,7 @@ API requests now support idempotency keys, ensuring safe retries without duplica
 
 </Update>
 
-<Update label="October 2024" description="v1.7.0">
+<Update label="October 2025" description="v1.7.0">
 
 <Frame>
   <img src="/images/changelog/schedule-campaign.png" alt="Schedule Campaigns" />
@@ -71,7 +122,7 @@ We're doubling down on APIs. Now you can create, schedule campaign emails from A
 
 </Update>
 
-<Update label="September 2024" description="v1.6.0">
+<Update label="September 2025" description="v1.6.0">
 <Frame>
     <img src="https://usesend.com/hero-dark.webp" alt="Rebranded useSend hero" />
 </Frame>

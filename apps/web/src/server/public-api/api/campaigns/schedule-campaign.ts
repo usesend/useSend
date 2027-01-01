@@ -1,3 +1,8 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { assertCampaignInApiKeyScope } from "~/server/public-api/api-key-scope";
@@ -10,6 +15,9 @@ import {
   scheduleCampaign as scheduleCampaignService,
 } from "~/server/service/campaign-service";
 const route = createRoute({
+  operationId: "scheduleCampaign",
+  summary: "Schedule a campaign",
+  security: bearerSecurity,
   method: "post",
   path: "/v1/campaigns/{campaignId}/schedule",
   request: {
@@ -35,6 +43,9 @@ const route = createRoute({
     },
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       description: "Schedule a campaign",
       content: {

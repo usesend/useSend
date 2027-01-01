@@ -1,3 +1,8 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { assertCampaignInApiKeyScope } from "~/server/public-api/api-key-scope";
@@ -6,6 +11,9 @@ import {
 } from "~/server/service/campaign-service";
 
 const route = createRoute({
+  operationId: "pauseCampaign",
+  summary: "Pause a campaign",
+  security: bearerSecurity,
   method: "post",
   path: "/v1/campaigns/{campaignId}/pause",
   request: {
@@ -23,6 +31,9 @@ const route = createRoute({
     }),
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       description: "Pause a campaign",
       content: {

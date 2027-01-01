@@ -1,9 +1,17 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { bulkDeleteContactsInContactBook } from "~/server/service/contact-service";
 import { getContactBook } from "../../api-utils";
 
 const route = createRoute({
+  operationId: "bulkDeleteContacts",
+  summary: "Delete contacts in bulk",
+  security: bearerSecurity,
   method: "delete",
   path: "/v1/contactBooks/{contactBookId}/contacts/bulk",
   request: {
@@ -34,6 +42,9 @@ const route = createRoute({
     },
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       content: {
         "application/json": {

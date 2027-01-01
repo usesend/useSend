@@ -1,13 +1,26 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { addOrUpdateContact } from "~/server/service/contact-service";
 import { getContactBook } from "../../api-utils";
 
 const route = createRoute({
+  operationId: "upsertContact",
+  summary: "Create or update a contact",
+  security: bearerSecurity,
+  description: "Match by contact book and body email address. The contactId path segment is required for compatibility and does not select the record.",
   method: "put",
   path: "/v1/contactBooks/{contactBookId}/contacts/{contactId}",
   request: {
     params: z.object({
+      contactId: z.string().openapi({
+        param: { name: "contactId", in: "path" },
+        description: "Compatibility parameter only. The body email identifies the contact.",
+      }),
       contactBookId: z
         .string()
         .min(3)
@@ -35,6 +48,9 @@ const route = createRoute({
     },
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       content: {
         "application/json": {

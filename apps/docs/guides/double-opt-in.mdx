@@ -5,7 +5,7 @@ description: "Verify new subscribers with a confirmation email before adding the
 
 ## Overview
 
-Double opt-in requires new contacts to confirm their email address before they become subscribed. When enabled on a contact book, newly added contacts receive a confirmation email with a verification link. Only after clicking the link do they become fully subscribed.
+New contact books have double opt-in enabled by default. New contacts receive a confirmation email and must confirm their email address before they become subscribed.
 
 **Why use double opt-in?**
 
@@ -24,8 +24,8 @@ Double opt-in requires new contacts to confirm their email address before they b
   </Step>
   <Step title="Confirmation email is sent">
     A confirmation email is automatically sent to the contact with a unique
-    verification link. The link is signed with HMAC-SHA256 and expires after 7
-    days.
+    verification link. The link expires after 7 days. useSend verifies a
+    SHA-256 hash of the contact ID, expiration time and server secret.
   </Step>
   <Step title="Contact confirms">
     The contact clicks the verification link in the email and confirms their

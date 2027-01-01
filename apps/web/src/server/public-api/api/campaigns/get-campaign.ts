@@ -1,3 +1,8 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { assertCampaignInApiKeyScope } from "~/server/public-api/api-key-scope";
@@ -5,6 +10,9 @@ import { getCampaignForTeam } from "~/server/service/campaign-service";
 import { campaignResponseSchema } from "~/server/public-api/schemas/campaign-schema";
 
 const route = createRoute({
+  operationId: "getCampaign",
+  summary: "Get a campaign",
+  security: bearerSecurity,
   method: "get",
   path: "/v1/campaigns/{campaignId}",
   request: {
@@ -22,6 +30,9 @@ const route = createRoute({
     }),
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       description: "Get campaign details",
       content: {
