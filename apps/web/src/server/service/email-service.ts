@@ -48,7 +48,40 @@ export const replaceVariables = (
   }, text);
 };
 
-type LoadedTemplate = { subject: string; renderer: EmailRenderer };
+type LoadedTemplate = { subject: string; renderer: EmailRenderer | null };
+
+const RENDERABLE_LEAF_NODE_TYPES = new Set([
+  "variable",
+  "button",
+  "image",
+  "logo",
+  "horizontalRule",
+]);
+
+function hasRenderableNode(node: unknown): boolean {
+  if (!node || typeof node !== "object" || Array.isArray(node)) {
+    return false;
+  }
+  const record = node as Record<string, unknown>;
+  if (record.type === "text") {
+    return typeof record.text === "string" && record.text.trim().length > 0;
+  }
+  if (
+    typeof record.type === "string" &&
+    RENDERABLE_LEAF_NODE_TYPES.has(record.type)
+  ) {
+    return true;
+  }
+  return Array.isArray(record.content) && record.content.some(hasRenderableNode);
+}
+
+function hasRenderableTemplateContent(content: unknown): boolean {
+  if (!content || typeof content !== "object" || Array.isArray(content)) {
+    return false;
+  }
+  const nodes = (content as Record<string, unknown>).content;
+  return Array.isArray(nodes) && nodes.some(hasRenderableNode);
+}
 
 async function loadTeamTemplate(
   templateId: string,
@@ -65,9 +98,17 @@ async function loadTeamTemplate(
     });
   }
 
+  const rawContent = template.content?.trim();
+  if (!rawContent) {
+    return {
+      subject: template.subject || "",
+      renderer: null,
+    };
+  }
+
   let content;
   try {
-    content = JSON.parse(template.content || "{}");
+    content = JSON.parse(rawContent);
   } catch {
     // The API logs unhandled errors, and JSON.parse can quote template content.
     throw new SyntaxError("Invalid template content JSON");
@@ -75,7 +116,9 @@ async function loadTeamTemplate(
 
   return {
     subject: template.subject || "",
-    renderer: new EmailRenderer(content),
+    renderer: hasRenderableTemplateContent(content)
+      ? new EmailRenderer(content)
+      : null,
   };
 }
 
@@ -97,10 +140,12 @@ async function renderTemplate(
 
   return {
     subject: replaceVariables(template.subject, variables),
-    html: await template.renderer.render({
-      shouldReplaceVariableValues: true,
-      variableValues: modifiedVariables,
-    }),
+    html: template.renderer
+      ? await template.renderer.render({
+          shouldReplaceVariableValues: true,
+          variableValues: modifiedVariables,
+        })
+      : undefined,
   };
 }
 
@@ -166,6 +211,21 @@ export async function sendEmail(
   const template = templateId
     ? await loadTeamTemplate(templateId, teamId)
     : undefined;
+
+  if (template) {
+    const rendered = await renderTemplate(template, variables);
+    subject = rendered.subject;
+    if (rendered.html !== undefined) {
+      html = rendered.html;
+    }
+  }
+
+  if (!text && !html) {
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "Either text or html is required",
+    });
+  }
 
   // Check for suppressed emails before sending
   const toEmails = Array.isArray(to) ? to : [to];
@@ -257,10 +317,6 @@ export async function sendEmail(
     );
   }
 
-  if (template) {
-    ({ subject, html } = await renderTemplate(template, variables));
-  }
-
   if (inReplyToId) {
     const email = await db.email.findUnique({
       where: {
@@ -275,13 +331,6 @@ export async function sendEmail(
         message: '"inReplyTo" is invalid',
       });
     }
-  }
-
-  if (!text && !html) {
-    throw new UnsendApiError({
-      code: "BAD_REQUEST",
-      message: "Either text or html is required",
-    });
   }
 
   const scheduledAtDate = scheduledAt ? new Date(scheduledAt) : undefined;
@@ -465,16 +514,25 @@ export async function sendBulkEmails(
     }
   }
 
-  // Load every referenced template up front so an unknown one fails the
-  // request before any email records are created
+  // Load every referenced template up front so an unknown one or a missing
+  // body fails the request before any email records are created
   const templateCache = new Map<string, LoadedTemplate>();
   const templateCacheKey = (teamId: number, templateId: string) =>
     `${teamId}:${templateId}`;
-  for (const { teamId, templateId } of emailContents) {
-    if (!templateId) continue;
-    const key = templateCacheKey(teamId, templateId);
-    if (!templateCache.has(key)) {
-      templateCache.set(key, await loadTeamTemplate(templateId, teamId));
+  for (const { teamId, templateId, text, html, to } of emailContents) {
+    let template: LoadedTemplate | undefined;
+    if (templateId) {
+      const key = templateCacheKey(teamId, templateId);
+      if (!templateCache.has(key)) {
+        templateCache.set(key, await loadTeamTemplate(templateId, teamId));
+      }
+      template = templateCache.get(key);
+    }
+    if (!text && !html && !template?.renderer) {
+      throw new UnsendApiError({
+        code: "BAD_REQUEST",
+        message: `Either text or html is required for email to ${to}`,
+      });
     }
   }
 
@@ -581,7 +639,11 @@ export async function sendBulkEmails(
     const template =
       templateId && templateCache.get(templateCacheKey(teamId, templateId));
     if (template) {
-      ({ subject, html } = await renderTemplate(template, variables));
+      const rendered = await renderTemplate(template, variables);
+      subject = rendered.subject;
+      if (rendered.html !== undefined) {
+        html = rendered.html;
+      }
     }
 
     const originalToEmails = Array.isArray(originalContent.to)
@@ -703,7 +765,11 @@ export async function sendBulkEmails(
       const template =
         templateId && templateCache.get(templateCacheKey(teamId, templateId));
       if (template) {
-        ({ subject, html } = await renderTemplate(template, variables));
+        const rendered = await renderTemplate(template, variables);
+        subject = rendered.subject;
+        if (rendered.html !== undefined) {
+          html = rendered.html;
+        }
       }
 
       if (!text && !html) {
