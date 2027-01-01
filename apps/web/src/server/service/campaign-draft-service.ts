@@ -116,7 +116,7 @@ type CampaignChanges = {
   name?: string;
   from?: string;
   subject?: string;
-  previewText?: string;
+  previewText?: string | null;
   content?: string;
   html?: string;
   contactBookId?: string;

@@ -38,18 +38,10 @@ export const LinkMenu = ({ editor, appendTo }: MenuProps): React.ReactNode => {
     return null;
   }, [editor]);
 
-  const onShowEdit = useCallback(() => {
-    setShowEdit(true);
-  }, []);
-
-  const onHideEdit = useCallback(() => {
-    setShowEdit(false);
-  }, []);
-
   return (
     <BaseBubbleMenu
       editor={editor}
-      pluginKey="textMenu"
+      pluginKey="linkMenu"
       shouldShow={shouldShow}
       updateDelay={0}
       tippyOptions={{
@@ -66,7 +58,7 @@ export const LinkMenu = ({ editor, appendTo }: MenuProps): React.ReactNode => {
       className="flex gap-1 rounded-md border border-gray-200 bg-white p-1 shadow-md items-center mt-4"
     >
       {showEdit ? (
-        <LinkEditorPanel initialUrl={link} onSetLink={onSetLink} />
+        <LinkEditorPanel key={link} initialUrl={link} onSetLink={onSetLink} />
       ) : (
         <LinkPreviewPanel
           url={link}

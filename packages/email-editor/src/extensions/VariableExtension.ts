@@ -33,7 +33,6 @@ export const VariableExtension = Node.create<VariableExtensionOptions>({
         char: "{{",
         pluginKey: VariablePluginKey,
         command: ({ editor, range, props }) => {
-          console.log("props: ", props);
           editor
             .chain()
             .focus()
@@ -57,7 +56,6 @@ export const VariableExtension = Node.create<VariableExtensionOptions>({
           const allow = type
             ? !!$from.parent.type.contentMatch.matchType(type)
             : false;
-          console.log("allow: ", allow);
 
           return allow;
         },
@@ -85,7 +83,7 @@ export const VariableExtension = Node.create<VariableExtensionOptions>({
         default: null,
         parseHTML: (element) => element.getAttribute("data-name"),
         renderHTML: (attributes) => {
-          if (!attributes.name) {
+          if (attributes.name == null) {
             return {};
           }
 
@@ -99,7 +97,7 @@ export const VariableExtension = Node.create<VariableExtensionOptions>({
         default: null,
         parseHTML: (element) => element.getAttribute("data-fallback"),
         renderHTML: (attributes) => {
-          if (!attributes.fallback) {
+          if (attributes.fallback == null) {
             return {};
           }
 
@@ -116,13 +114,23 @@ export const VariableExtension = Node.create<VariableExtensionOptions>({
       {
         tag: `span[data-type="${this.name}"]`,
       },
+      {
+        tag: "span[data-id][data-name]:not([data-type])",
+        getAttrs: (element) =>
+          element.dataset.id && element.dataset.id === element.dataset.name
+            ? {}
+            : false,
+      },
     ];
   },
 
-  renderHTML({ HTMLAttributes }) {
+  renderHTML({ node, HTMLAttributes }) {
     return [
       "span",
-      mergeAttributes(this.options.HTMLAttributes, HTMLAttributes),
+      mergeAttributes(this.options.HTMLAttributes, HTMLAttributes, {
+        "data-type": this.name,
+      }),
+      `{{${node.attrs.id}${node.attrs.fallback ? `,fallback=${node.attrs.fallback}` : ""}}}`,
     ];
   },
 

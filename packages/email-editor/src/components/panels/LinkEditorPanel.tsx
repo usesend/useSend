@@ -1,6 +1,6 @@
 import { Button } from "@usesend/ui/src/button";
 import { CheckIcon } from "lucide-react";
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback } from "react";
 
 export type LinkEditorPanelProps = {
   initialUrl?: string;
@@ -51,12 +51,19 @@ export const LinkEditorPanel = ({
         <label className="flex items-center gap-2 p-2 rounded-lg  cursor-text">
           <input
             className="flex-1 bg-transparent outline-none min-w-[12rem] text-black text-sm"
-            placeholder="Enter valid url"
+            aria-label="URL"
+            placeholder="Enter URL"
             value={state.url}
             onChange={state.onChange}
           />
         </label>
-        <Button variant="silent" size="sm" className="px-1">
+        <Button
+          type="submit"
+          aria-label="Save URL"
+          variant="silent"
+          size="sm"
+          className="px-1"
+        >
           <CheckIcon className="h-4 w-4 disabled:opacity-50" />
         </Button>
       </form>

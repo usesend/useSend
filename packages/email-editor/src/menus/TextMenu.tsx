@@ -14,10 +14,8 @@ import {
   ListIcon,
   ListOrderedIcon,
   LucideIcon,
-  PilcrowIcon,
   StrikethroughIcon,
   TextIcon,
-  TextQuoteIcon,
   UnderlineIcon,
 } from "lucide-react";
 import { TextMenuButton } from "./TextMenuButton";
@@ -28,7 +26,7 @@ import {
   PopoverTrigger,
 } from "@usesend/ui/src/popover";
 import { Separator } from "@usesend/ui/src/separator";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { LinkEditorPanel } from "../components/panels/LinkEditorPanel";
 // import { allowedLogoAlignment } from "../nodes/logo";
 
@@ -284,13 +282,6 @@ export function TextMenu(props: TextMenuProps) {
   };
 
   const selectedColor = editor?.getAttributes("textStyle")?.color;
-  const activeItem = useMemo(
-    () =>
-      contentTypePickerOptions.find(
-        (option) => option.type === "option" && option.isActive()
-      ),
-    [contentTypePickerOptions]
-  );
 
   return (
     <BubbleMenu
@@ -317,6 +308,8 @@ export function TextMenu(props: TextMenuProps) {
       <Popover>
         <PopoverTrigger asChild>
           <Button
+            type="button"
+            aria-label="Text color"
             variant="ghost"
             className="hover:bg-slate-100 hover:text-slate-900"
           >
@@ -332,6 +325,8 @@ export function TextMenu(props: TextMenuProps) {
         >
           {textColors.map((color) => (
             <button
+              type="button"
+              aria-pressed={(selectedColor ?? "#000000") === color.value}
               key={color.value}
               onClick={() => editor?.chain().setColor(color.value).run()}
               className={`flex gap-2 items-center p-1 px-2 w-full ${
@@ -365,6 +360,8 @@ function ContentTypePicker({ options }: ContentTypePickerProps) {
     <Popover>
       <PopoverTrigger asChild>
         <Button
+          type="button"
+          aria-label={`Block type: ${activeOption?.label || "Text"}`}
           variant="ghost"
           className="hover:bg-slate-100  hover:text-slate-600 text-slate-600 px-2"
         >
@@ -380,6 +377,8 @@ function ContentTypePicker({ options }: ContentTypePickerProps) {
       >
         {options.map((option) => (
           <button
+            type="button"
+            aria-pressed={option.isActive()}
             key={option.id}
             onClick={() => {
               option.onClick();
@@ -406,6 +405,7 @@ function EditLinkPopover({ onSetLink }: EditLinkPopoverType) {
     <Popover>
       <PopoverTrigger asChild>
         <Button
+          type="button"
           variant="ghost"
           className="hover:bg-slate-100 hover:text-slate-600 text-slate-600 px-2"
         >

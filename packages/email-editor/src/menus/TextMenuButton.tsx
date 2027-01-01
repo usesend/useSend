@@ -14,6 +14,8 @@ export function TextMenuButton(item: TextMenuItem) {
         item.isActive() ? "bg-slate-300" : ""
       )}
       type="button"
+      aria-label={item.name}
+      aria-pressed={item.isActive()}
     >
       {item.icon ? (
         <item.icon

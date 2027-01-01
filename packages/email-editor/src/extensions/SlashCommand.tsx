@@ -20,14 +20,15 @@ import {
 } from "lucide-react";
 import {
   ReactNode,
-  useCallback,
+  forwardRef,
+  useImperativeHandle,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import tippy, { GetReferenceClientRect } from "tippy.js";
-import { UploadFn } from "./ImageExtension";
+import { startImageUpload, UploadFn } from "./ImageExtension";
 
 export interface CommandProps {
   editor: Editor;
@@ -50,6 +51,7 @@ export type SlashCommandItem = {
 
 export const SlashCommand = Extension.create({
   name: "slash-command",
+  priority: 110,
   addOptions() {
     return {
       suggestion: {
@@ -164,36 +166,18 @@ const DEFAULT_SLASH_COMMANDS = (uploadImage?: UploadFn): SlashCommandItem[] => [
         const input = document.createElement("input");
         input.type = "file";
         input.accept = "image/*";
-        input.onchange = async () => {
+        input.onchange = () => {
           const file = input.files?.[0];
-          if (file && uploadImage) {
+          if (file && !editor.isDestroyed) {
             editor.chain().focus().deleteRange(range).run();
-            const placeholder = URL.createObjectURL(file);
-            editor
-              .chain()
-              .focus()
-              .setImage({ src: placeholder })
-              .updateAttributes("image", { isUploading: true })
-              .run();
-            try {
-              console.log("before upload");
-              const url = await uploadImage(file);
-              editor
-                .chain()
-                .focus()
-                .updateAttributes("image", { src: url, isUploading: false })
-                .run();
-            } catch (e) {
-              editor.chain().focus().deleteNode("image").run();
-              console.error("Failed to upload image:", e);
-            }
+            startImageUpload(editor.view, range.from, file, uploadImage);
           }
         };
         input.click();
       } else {
         const imageUrl = prompt("Image URL: ") || "";
 
-        if (!imageUrl) {
+        if (!imageUrl.trim() || /^\s*blob:/i.test(imageUrl)) {
           return;
         }
 
@@ -276,9 +260,39 @@ const DEFAULT_SLASH_COMMANDS = (uploadImage?: UploadFn): SlashCommandItem[] => [
         .focus()
         .deleteRange(range)
         .setHorizontalRule()
-        .insertContent(
-          `<unsub data-unsend-component='unsubscribe-footer'><p>You are receiving this email because you opted in via our site.<br/><br/><a href="{{usesend_unsubscribe_url}}">Unsubscribe from the list</a></p><br><br><p>Company name,<br/>00 street name<br/>City, State 000000</p></unsub>`
-        )
+        .insertContent([
+          {
+            type: "unsubscribeFooter",
+            content: [
+              {
+                type: "text",
+                text: "You are receiving this email because you opted in via our site.",
+              },
+              { type: "hardBreak" },
+              { type: "hardBreak" },
+              {
+                type: "text",
+                text: "Unsubscribe from the list",
+                marks: [
+                  {
+                    type: "link",
+                    attrs: { href: "{{usesend_unsubscribe_url}}" },
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Company name," },
+              { type: "hardBreak" },
+              { type: "text", text: "00 street name" },
+              { type: "hardBreak" },
+              { type: "text", text: "City, State 000000" },
+            ],
+          },
+        ])
         .run();
     },
   },
@@ -298,54 +312,32 @@ export const updateScrollView = (container: HTMLElement, item: HTMLElement) => {
   }
 };
 
-const CommandList = ({
-  items,
-  command,
-  editor,
-}: {
-  items: CommandItemProps[];
-  command: (item: CommandItemProps) => void;
-  editor: Editor;
-  range: any;
-}) => {
+const CommandList = forwardRef<
+  {
+    onKeyDown: (props: { event: KeyboardEvent }) => boolean;
+  },
+  {
+    items: CommandItemProps[];
+    command: (item: CommandItemProps) => void;
+  }
+>(({ items, command }, ref) => {
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  const selectItem = useCallback(
-    (index: number) => {
-      const item = items[index];
-      if (item) {
-        command(item);
+  useImperativeHandle(ref, () => ({
+    onKeyDown({ event }) {
+      if (!items.length || event.isComposing) return false;
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        const step = event.key === "ArrowUp" ? -1 : 1;
+        setSelectedIndex(
+          (index) => (index + items.length + step) % items.length
+        );
+        return true;
       }
+      if (event.key !== "Enter") return false;
+      command(items[selectedIndex] ?? items[0]!);
+      return true;
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [command, editor, items]
-  );
-
-  useEffect(() => {
-    const navigationKeys = ["ArrowUp", "ArrowDown", "Enter"];
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (navigationKeys.includes(e.key)) {
-        e.preventDefault();
-        if (e.key === "ArrowUp") {
-          setSelectedIndex((selectedIndex + items.length - 1) % items.length);
-          return true;
-        }
-        if (e.key === "ArrowDown") {
-          setSelectedIndex((selectedIndex + 1) % items.length);
-          return true;
-        }
-        if (e.key === "Enter") {
-          selectItem(selectedIndex);
-          return true;
-        }
-        return false;
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [items, selectedIndex, setSelectedIndex, selectItem]);
+  }));
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -378,7 +370,7 @@ const CommandList = ({
                   : "bg-transparent"
               )}
               key={index}
-              onClick={() => selectItem(index)}
+              onClick={() => command(item)}
               type="button"
             >
               <div className="flex h-6 w-6 shrink-0 items-center justify-center">
@@ -393,7 +385,8 @@ const CommandList = ({
       </div>
     </div>
   ) : null;
-};
+});
+CommandList.displayName = "CommandList";
 
 export function getSlashCommandSuggestions(
   commands: SlashCommandItem[] = [],
@@ -445,6 +438,7 @@ export function getSlashCommandSuggestions(
             });
         },
         onKeyDown: (props) => {
+          if (!popup?.[0]?.state.isVisible) return false;
           if (props.event.key === "Escape") {
             popup?.[0].hide();
 
@@ -459,6 +453,7 @@ export function getSlashCommandSuggestions(
           }
 
           popup?.[0].destroy();
+          popup = null;
           component?.destroy();
         },
       };

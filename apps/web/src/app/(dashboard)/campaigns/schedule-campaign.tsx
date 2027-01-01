@@ -14,7 +14,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@usesend/ui/src/popover";
-import * as chrono from "chrono-node";
+import { parseSchedule, isFutureSchedule } from "~/lib/schedule";
 import { api } from "~/trpc/react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "@usesend/ui/src/toaster";
@@ -22,24 +22,16 @@ import { Calendar as CalendarIcon } from "lucide-react";
 import { Calendar } from "@usesend/ui/src/calendar";
 import { Campaign } from "@prisma/client";
 import { format } from "date-fns";
-import { Spinner } from "@usesend/ui/src/spinner";
 
 export const ScheduleCampaign: React.FC<{
   campaign: Partial<Campaign> & { id: string };
   onScheduled?: () => void;
 }> = ({ campaign, onScheduled }) => {
-  const initialScheduledAtDate = campaign.scheduledAt
-    ? new Date(campaign.scheduledAt)
-    : null;
   const [open, setOpen] = useState(false);
-  const [scheduleInput, setScheduleInput] = useState<string>(
-    initialScheduledAtDate
-      ? format(initialScheduledAtDate, "yyyy-MM-dd HH:mm")
-      : "",
-  );
-  const [selectedDate, setSelectedDate] = useState<Date | null>(
-    initialScheduledAtDate ?? new Date(),
-  );
+  const [scheduleInput, setScheduleInput] = useState("");
+  const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const [now, setNow] = useState(Date.now);
+  const valid = isFutureSchedule(selectedDate, now);
   const [isConfirmNow, setIsConfirmNow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scheduleMutation = api.campaign.scheduleCampaign.useMutation();
@@ -51,25 +43,39 @@ export const ScheduleCampaign: React.FC<{
   useEffect(() => {
     if (!open) return;
 
-    if (scheduledAtTimestamp != null) {
+    setIsConfirmNow(false);
+    setNow(Date.now());
+    if (scheduledAtTimestamp != null && Number.isFinite(scheduledAtTimestamp)) {
       const scheduledDate = new Date(scheduledAtTimestamp);
       setSelectedDate(scheduledDate);
       setScheduleInput(format(scheduledDate, "yyyy-MM-dd HH:mm"));
       return;
     }
 
-    const now = new Date();
-    setSelectedDate(now);
+    setSelectedDate(null);
     setScheduleInput("");
   }, [open, scheduledAtTimestamp]);
+
+  useEffect(() => {
+    if (!open || !selectedDate || !valid) return;
+    const delay = selectedDate.getTime() - Date.now();
+    if (delay <= 0) {
+      setNow(Date.now());
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setNow(Date.now()),
+      Math.min(delay + 1, 2147483647),
+    );
+    return () => window.clearTimeout(timer);
+  }, [open, selectedDate, now, valid]);
 
   const onSchedule = (scheduledAt?: Date) => {
     if (error) setError(null);
     scheduleMutation.mutate(
       {
         campaignId: campaign.id,
-        // Never send free text to backend; only a Date
-        scheduledAt: scheduledAt ? scheduledAt : undefined,
+        scheduledAt,
       },
       {
         onSuccess: () => {
@@ -91,24 +97,19 @@ export const ScheduleCampaign: React.FC<{
   };
 
   const onDialogSchedule = () => {
-    const parsed = selectedDate ?? chrono.parseDate(scheduleInput);
-    if (!parsed) {
-      setError("Invalid date and time");
+    if (!selectedDate || !isFutureSchedule(selectedDate, Date.now())) {
+      setError("Choose a future date and time.");
       return;
     }
 
-    onSchedule(parsed);
+    onSchedule(selectedDate);
   };
 
   const onScheduleInputChange = (input: string) => {
     setScheduleInput(input);
     if (error) setError(null);
-    const parsed = chrono.parseDate(input);
-    if (parsed) {
-      setSelectedDate(parsed);
-    } else {
-      setSelectedDate(new Date());
-    }
+    setNow(Date.now());
+    setSelectedDate(parseSchedule(input));
   };
 
   // Generate 15-minute time slots from 12:00 AM to 11:45 PM
@@ -126,24 +127,19 @@ export const ScheduleCampaign: React.FC<{
 
   const getMinutesOfDay = (d: Date) => d.getHours() * 60 + d.getMinutes();
 
-  const formatForInput = (d: Date) => format(d, "yyyy-MM-dd HH:mm");
-
   const setDatePreserveTime = (dateOnly: Date) => {
-    const current = selectedDate ?? new Date();
-    const updated = new Date(dateOnly);
-    updated.setHours(current.getHours(), current.getMinutes(), 0, 0);
-    setSelectedDate(updated);
-    setScheduleInput(formatForInput(updated));
+    const time = selectedDate ? format(selectedDate, "HH:mm") : "09:00";
+    onScheduleInputChange(`${format(dateOnly, "yyyy-MM-dd")} ${time}`);
   };
 
   const setTimePreserveDate = (minutesFromMidnight: number) => {
     const base = selectedDate ?? new Date();
     const hours = Math.floor(minutesFromMidnight / 60);
     const minutes = minutesFromMidnight % 60;
-    const updated = new Date(base);
-    updated.setHours(hours, minutes, 0, 0);
-    setSelectedDate(updated);
-    setScheduleInput(formatForInput(updated));
+    const time = [hours, minutes]
+      .map((value) => String(value).padStart(2, "0"))
+      .join(":");
+    onScheduleInputChange(`${format(base, "yyyy-MM-dd")} ${time}`);
   };
 
   const dialogContentRef = useRef<HTMLDivElement | null>(null);
@@ -199,7 +195,7 @@ export const ScheduleCampaign: React.FC<{
                     <div className="flex gap-4 items-start">
                       <Calendar
                         mode="single"
-                        selected={selectedDate ?? new Date()}
+                        selected={selectedDate ?? undefined}
                         onSelect={(d) => {
                           if (d) setDatePreserveTime(d);
                         }}
@@ -240,13 +236,22 @@ export const ScheduleCampaign: React.FC<{
                 </Popover>
               </div>
 
-              <div className="font-mono mt-4 rounded p-2 text-primary border border-border text-sm">
+              <div
+                aria-live="polite"
+                className="font-mono mt-4 rounded p-2 text-primary border border-border text-sm"
+              >
+                <div>{Intl.DateTimeFormat().resolvedOptions().timeZone}</div>
                 {selectedDate ? (
                   <span className="">
-                    {format(selectedDate, "MMMM do, h:mm a")}
+                    {format(selectedDate, "MMM d, yyyy HH:mm:ss xxx")}
+                    {!valid && " · Choose a future time"}
                   </span>
                 ) : (
-                  <span className="">No date selected</span>
+                  <span>
+                    {scheduleInput
+                      ? "Enter a valid date and time"
+                      : "No date selected"}
+                  </span>
                 )}
               </div>
             </div>
@@ -266,7 +271,8 @@ export const ScheduleCampaign: React.FC<{
                   <Button
                     size="sm"
                     onClick={() => {
-                      onSchedule(new Date());
+                      // Only this confirmation requests immediate delivery.
+                      onSchedule();
                     }}
                     disabled={scheduleMutation.isPending}
                   >
@@ -293,6 +299,7 @@ export const ScheduleCampaign: React.FC<{
                   </Button>
                   <Button
                     className="w-[130px]"
+                    disabled={!valid || scheduleMutation.isPending}
                     onClick={() => {
                       onDialogSchedule();
                     }}

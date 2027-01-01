@@ -15,23 +15,23 @@ import { ButtonExtension } from "./ButtonExtension";
 import { SlashCommand, getSlashCommandSuggestions } from "./SlashCommand";
 import { VariableExtension } from "./VariableExtension";
 import { getVariableSuggestions } from "../nodes/variable";
-import { UnsubscribeFooterExtension } from "./UnsubsubscribeExtension";
+import {
+  UnsubscribeFooterExtension,
+  WrappedFooter,
+} from "./UnsubsubscribeExtension";
 import { ResizableImageExtension, UploadFn } from "./ImageExtension";
 
 export function extensions({
-  variables,
+  getVariables,
   uploadImage,
-  variableSuggestionsHelperText,
 }: {
-  variables?: Array<string>;
+  getVariables?: () => { variables?: string[]; helperText?: string };
   uploadImage?: UploadFn;
-  variableSuggestionsHelperText?: string;
 }) {
   const extensions = [
     StarterKit.configure({
-      heading: {
-        levels: [1, 2, 3],
-      },
+      heading: false,
+      codeBlock: false,
       dropcursor: {
         color: "#555",
         width: 3,
@@ -69,8 +69,8 @@ export function extensions({
     }),
     TextStyle,
     Color,
-    TaskItem,
-    TaskList,
+    TaskItem.extend({ addInputRules: () => [] }).configure({ nested: true }),
+    TaskList.extend({ addKeyboardShortcuts: () => ({}) }),
     SlashCommand.configure({
       suggestion: getSlashCommandSuggestions([], uploadImage),
       uploadImage,
@@ -81,12 +81,10 @@ export function extensions({
     ButtonExtension,
     GlobalDragHandle,
     VariableExtension.configure({
-      suggestion: getVariableSuggestions(
-        variables,
-        variableSuggestionsHelperText,
-      ),
+      suggestion: getVariableSuggestions(getVariables),
     }),
     UnsubscribeFooterExtension,
+    WrappedFooter,
     ResizableImageExtension.configure({ uploadImage }),
   ];
 

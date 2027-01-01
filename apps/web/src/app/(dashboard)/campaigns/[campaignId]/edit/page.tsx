@@ -2,7 +2,8 @@
 
 import { api } from "~/trpc/react";
 import { Spinner } from "@usesend/ui/src/spinner";
-import { Button } from "@usesend/ui/src/button";
+import { readDraft, serializeDraft } from "@usesend/email-editor/src/draft";
+import { DraftRecovery } from "~/components/email-editor/DraftRecovery";
 import { Input } from "@usesend/ui/src/input";
 import { Editor } from "@usesend/email-editor";
 import { use, useMemo, useState } from "react";
@@ -13,25 +14,6 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@usesend/ui/src/select";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@usesend/ui/src/dialog";
-import { z } from "zod";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@usesend/ui/src/form";
 import { toast } from "@usesend/ui/src/toaster";
 import { useDebouncedCallback } from "use-debounce";
 import { formatDistanceToNow } from "date-fns";
@@ -41,17 +23,13 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@usesend/ui/src/accordion";
-import ScheduleCampaign from "../../schedule-campaign";
+import ScheduleCampaign from "~/app/(dashboard)/campaigns/schedule-campaign";
 import { useRouter } from "next/navigation";
 import {
   CAMPAIGN_AUDIENCE_LOCKED,
   canScheduleCampaign,
   getCampaignEditorVariables,
 } from "~/lib/constants/campaign";
-
-const sendSchema = z.object({
-  confirmation: z.string(),
-});
 
 const IMAGE_SIZE_LIMIT = 10 * 1024 * 1024;
 
@@ -93,7 +71,12 @@ export default function EditCampaignPage({
     return <div>Campaign not found</div>;
   }
 
-  return <CampaignEditor campaign={campaign} />;
+  return (
+    <CampaignEditor
+      key={`${campaign.teamId}:${campaign.id}`}
+      campaign={campaign}
+    />
+  );
 }
 
 function CampaignEditor({
@@ -109,17 +92,13 @@ function CampaignEditor({
   const contactBooksQuery = api.contacts.getContactBooks.useQuery({});
   const utils = api.useUtils();
 
-  const [json, setJson] = useState<Record<string, any> | undefined>(
-    campaign.content ? JSON.parse(campaign.content) : undefined,
-  );
+  const [draft] = useState(() => readDraft(campaign.content, campaign.html));
   const [isSaving, setIsSaving] = useState(false);
   const [name, setName] = useState(campaign.name);
   const [subject, setSubject] = useState(campaign.subject);
   const [from, setFrom] = useState(campaign.from);
   const [contactBookId, setContactBookId] = useState(campaign.contactBookId);
-  const [replyTo, setReplyTo] = useState<string | undefined>(
-    campaign.replyTo[0],
-  );
+  const [replyTo, setReplyTo] = useState(campaign.replyTo.join("\n"));
   const [previewText, setPreviewText] = useState<string | null>(
     campaign.previewText,
   );
@@ -132,13 +111,13 @@ function CampaignEditor({
   });
   const getUploadUrl = api.campaign.generateImagePresignedUrl.useMutation();
 
-  function updateEditorContent() {
+  function updateEditorContent(content: string) {
     if (isApiCampaign) {
       return;
     }
     updateCampaignMutation.mutate({
       campaignId: campaign.id,
-      content: JSON.stringify(json),
+      content,
     });
   }
 
@@ -227,14 +206,15 @@ function CampaignEditor({
                 : `${formatDistanceToNow(campaign.updatedAt)} ago`}
             </div>
 
-            {canScheduleCampaign(campaign.status) && (
-              <ScheduleCampaign
-                campaign={campaign}
-                onScheduled={() => {
-                  router.push(`/campaigns/${campaign.id}`);
-                }}
-              />
-            )}
+            {draft.kind !== "recovery" &&
+              canScheduleCampaign(campaign.status) && (
+                <ScheduleCampaign
+                  campaign={campaign}
+                  onScheduled={() => {
+                    router.push(`/campaigns/${campaign.id}`);
+                  }}
+                />
+              )}
           </div>
         </div>
 
@@ -275,7 +255,10 @@ function CampaignEditor({
                   disabled={isApiCampaign}
                   readOnly={isApiCampaign}
                 />
-                <AccordionTrigger className="py-0"></AccordionTrigger>
+                <AccordionTrigger
+                  className="py-0"
+                  aria-label="Campaign details"
+                />
               </div>
 
               <AccordionContent className=" flex flex-col gap-4">
@@ -316,33 +299,40 @@ function CampaignEditor({
                   />
                 </div>
                 <div className="flex items-center gap-4">
-                  <label className="block text-sm  w-[80px] text-muted-foreground">
+                  <label
+                    htmlFor="reply-to"
+                    className="block text-sm  w-[80px] text-muted-foreground"
+                  >
                     Reply To
                   </label>
-                  <input
-                    type="text"
+                  <textarea
+                    id="reply-to"
+                    rows={Math.min(5, replyTo.split("\n").length)}
                     value={replyTo}
                     onChange={(e) => {
                       setReplyTo(e.target.value);
                     }}
                     className="mt-1 py-1 text-sm block w-full outline-none border-b border-transparent bg-transparent focus:border-border"
-                    placeholder="hello@example.com"
+                    placeholder="One reply address per line"
                     onBlur={() => {
                       if (isApiCampaign) {
                         return;
                       }
-                      if (replyTo === campaign.replyTo[0]) {
+                      if (replyTo === campaign.replyTo.join("\n")) {
                         return;
                       }
                       updateCampaignMutation.mutate(
                         {
                           campaignId: campaign.id,
-                          replyTo: replyTo ? [replyTo] : [],
+                          replyTo: replyTo
+                            .split("\n")
+                            .map((address) => address.trim())
+                            .filter(Boolean),
                         },
                         {
                           onError: (e) => {
                             toast.error(`${e.message}. Reverting changes.`);
-                            setReplyTo(campaign.replyTo[0]);
+                            setReplyTo(campaign.replyTo.join("\n"));
                           },
                         },
                       );
@@ -353,23 +343,24 @@ function CampaignEditor({
                 </div>
 
                 <div className="flex items-center gap-4">
-                  <label className="block text-sm  w-[80px] text-muted-foreground">
+                  <label
+                    htmlFor="preview-text"
+                    className="block text-sm  w-[80px] text-muted-foreground"
+                  >
                     Preview
                   </label>
                   <input
+                    id="preview-text"
                     type="text"
-                    value={previewText ?? undefined}
+                    value={previewText ?? ""}
                     onChange={(e) => {
-                      setPreviewText(e.target.value);
+                      setPreviewText(e.target.value || null);
                     }}
                     onBlur={() => {
                       if (isApiCampaign) {
                         return;
                       }
-                      if (
-                        previewText === campaign.previewText ||
-                        !previewText
-                      ) {
+                      if (previewText === campaign.previewText) {
                         return;
                       }
                       updateCampaignMutation.mutate(
@@ -380,7 +371,7 @@ function CampaignEditor({
                         {
                           onError: (e) => {
                             toast.error(`${e.message}. Reverting changes.`);
-                            setPreviewText(campaign.previewText ?? "");
+                            setPreviewText(campaign.previewText);
                           },
                         },
                       );
@@ -461,7 +452,9 @@ function CampaignEditor({
           </AccordionItem>
         </Accordion>
 
-        {!campaign.content && campaign.html ? (
+        {draft.kind === "recovery" ? (
+          <DraftRecovery source={draft.original} />
+        ) : draft.kind === "html" ? (
           <div className="mx-auto w-[700px]">
             <p className="mb-4 text-center text-sm text-muted-foreground">
               Read-only HTML preview. To edit visually, recreate this campaign
@@ -472,7 +465,7 @@ function CampaignEditor({
               title="Campaign email preview"
               sandbox=""
               referrerPolicy="no-referrer"
-              srcDoc={campaign.html}
+              srcDoc={draft.html}
             />
           </div>
         ) : isApiCampaign ? (
@@ -483,12 +476,11 @@ function CampaignEditor({
           <div className=" rounded-lg bg-gray-50 w-[700px] mx-auto p-10">
             <div className="w-[600px] mx-auto">
               <Editor
-                key={`campaign-editor-${contactBookId ?? "none"}-${editorVariables.join(",")}`}
-                initialContent={json}
+                key={`campaign:${campaign.teamId}:${campaign.id}`}
+                initialContent={draft.content}
                 onUpdate={(content) => {
-                  setJson(content.getJSON());
                   setIsSaving(true);
-                  deboucedUpdateCampaign();
+                  deboucedUpdateCampaign(serializeDraft(content.getJSON()));
                 }}
                 variables={editorVariables}
                 variableSuggestionsHelperText={variableSuggestionsHelperText}

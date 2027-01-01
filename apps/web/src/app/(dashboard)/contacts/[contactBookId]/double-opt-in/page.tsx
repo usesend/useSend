@@ -1,36 +1,26 @@
 "use client";
 
 import { Editor } from "@usesend/email-editor";
+import { readDraft, serializeDraft } from "@usesend/email-editor/src/draft";
+import {
+  DraftDownload,
+  DraftRecovery,
+} from "~/components/email-editor/DraftRecovery";
 import { Spinner } from "@usesend/ui/src/spinner";
 import { Input } from "@usesend/ui/src/input";
 import { toast } from "@usesend/ui/src/toaster";
 import { formatDistanceToNow } from "date-fns";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { use, useRef, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { useDebouncedCallback } from "use-debounce";
 import {
   DEFAULT_DOUBLE_OPT_IN_SUBJECT,
   DOUBLE_OPT_IN_EDITOR_VARIABLES,
-  getDefaultDoubleOptInContent,
+  DEFAULT_DOUBLE_OPT_IN_CONTENT,
   hasDoubleOptInUrlPlaceholder,
 } from "~/lib/constants/double-opt-in";
 import { api } from "~/trpc/react";
-
-const DOUBLE_OPT_IN_URL_REQUIRED_MESSAGE =
-  "Double opt-in email content must include {{doubleOptInUrl}}.";
-
-function parseEditorContent(content: string | null | undefined) {
-  if (!content) {
-    return getDefaultDoubleOptInContent();
-  }
-
-  try {
-    return JSON.parse(content) as Record<string, any>;
-  } catch {
-    return getDefaultDoubleOptInContent();
-  }
-}
 
 export default function DoubleOptInEditorPage({
   params,
@@ -67,7 +57,7 @@ export default function DoubleOptInEditorPage({
     return <div>Contact book not found</div>;
   }
 
-  return <DoubleOptInEditor contactBook={contactBook} />;
+  return <DoubleOptInEditor key={contactBook.id} contactBook={contactBook} />;
 }
 
 function DoubleOptInEditor({
@@ -84,15 +74,25 @@ function DoubleOptInEditor({
 }) {
   const utils = api.useUtils();
 
-  const [json, setJson] = useState<Record<string, any>>(
-    parseEditorContent(contactBook.doubleOptInContent),
+  const [draft] = useState(() =>
+    readDraft(contactBook.doubleOptInContent || DEFAULT_DOUBLE_OPT_IN_CONTENT),
   );
+  const [incomplete, setIncomplete] = useState<string | null>(null);
+  const hasIncompleteEdits = incomplete !== null;
+  useEffect(() => {
+    if (!hasIncompleteEdits) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [hasIncompleteEdits]);
   const [subject, setSubject] = useState(
     contactBook.doubleOptInSubject ?? DEFAULT_DOUBLE_OPT_IN_SUBJECT,
   );
   const [from, setFrom] = useState(contactBook.doubleOptInFrom ?? "");
   const [isSaving, setIsSaving] = useState(false);
-  const hasShownMissingPlaceholderToast = useRef(false);
 
   const updateContactBook = api.contacts.updateContactBook.useMutation({
     onSuccess: async () => {
@@ -120,12 +120,24 @@ function DoubleOptInEditor({
 
   const debouncedUpdateContent = useDebouncedCallback(updateContent, 1000);
 
+  if (draft.kind === "recovery")
+    return <DraftRecovery source={draft.original} />;
+
   return (
     <div className="p-4 container mx-auto">
       <div className="mx-auto">
         <div className="mb-4 flex justify-between items-center w-full sm:w-[700px] mx-auto">
           <div className="flex items-center gap-3">
-            <Link href={`/contacts/${contactBook.id}`}>
+            <Link
+              href={`/contacts/${contactBook.id}`}
+              onNavigate={(event) => {
+                if (
+                  incomplete &&
+                  !window.confirm("Leave and discard unsaved edits?")
+                )
+                  event.preventDefault();
+              }}
+            >
               <ArrowLeft className="h-4 w-4" />
             </Link>
             <div>
@@ -137,14 +149,21 @@ function DoubleOptInEditor({
           </div>
 
           <div className="flex items-center gap-2 text-sm text-muted-foreground whitespace-nowrap">
-            {isSaving ? (
-              <div className="h-2 w-2 bg-yellow rounded-full" />
+            {incomplete ? (
+              <span>Unsaved changes</span>
             ) : (
-              <div className="h-2 w-2 bg-green rounded-full" />
+              <>
+                {isSaving ? (
+                  <div className="h-2 w-2 bg-yellow rounded-full" />
+                ) : (
+                  <div className="h-2 w-2 bg-green rounded-full" />
+                )}
+                {formatDistanceToNow(contactBook.updatedAt) ===
+                "less than a minute"
+                  ? "just now"
+                  : `${formatDistanceToNow(contactBook.updatedAt)} ago`}
+              </>
             )}
-            {formatDistanceToNow(contactBook.updatedAt) === "less than a minute"
-              ? "just now"
-              : `${formatDistanceToNow(contactBook.updatedAt)} ago`}
           </div>
         </div>
 
@@ -234,29 +253,33 @@ function DoubleOptInEditor({
           </p>
         </div>
 
+        {incomplete && (
+          <div
+            role="alert"
+            className="mx-auto mb-4 max-w-[700px] rounded-lg border p-4 text-sm"
+          >
+            <p className="mb-2">
+              Changes are only in this tab. Restore the confirmation link{" "}
+              <code>{"{{doubleOptInUrl}}"}</code> to resume saving, or download
+              your edits before leaving.
+            </p>
+            <DraftDownload source={incomplete} />
+          </div>
+        )}
         <div className="rounded-lg bg-gray-50 w-full sm:w-[700px] mx-auto p-4 sm:p-10">
           <div className="w-full sm:w-[600px] mx-auto">
             <Editor
-              initialContent={json}
+              initialContent={draft.content}
               onUpdate={(content) => {
-                const nextContent = content.getJSON();
-                const serializedContent = JSON.stringify(nextContent);
-
-                setJson(nextContent);
+                const serializedContent = serializeDraft(content.getJSON());
 
                 if (!hasDoubleOptInUrlPlaceholder(serializedContent)) {
                   debouncedUpdateContent.cancel();
-                  setIsSaving(false);
-
-                  if (!hasShownMissingPlaceholderToast.current) {
-                    toast.error(DOUBLE_OPT_IN_URL_REQUIRED_MESSAGE);
-                    hasShownMissingPlaceholderToast.current = true;
-                  }
-
+                  setIncomplete(serializedContent);
                   return;
                 }
 
-                hasShownMissingPlaceholderToast.current = false;
+                setIncomplete(null);
                 setIsSaving(true);
                 debouncedUpdateContent(serializedContent);
               }}

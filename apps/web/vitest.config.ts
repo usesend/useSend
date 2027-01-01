@@ -13,6 +13,8 @@ export default defineConfig({
     },
   },
   test: {
+    // Transform the bubble menu's CJS tippy import like the dashboard bundler.
+    server: { deps: { inline: [/@tiptap\/(react|extension-bubble-menu)/] } },
     environment: "node",
     globals: true,
     setupFiles: [

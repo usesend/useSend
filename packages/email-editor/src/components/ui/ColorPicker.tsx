@@ -7,6 +7,11 @@ import {
   PopoverTrigger,
 } from "@usesend/ui/src/popover";
 import { ReactNode, useState } from "react";
+import {
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+} from "@usesend/ui/src/tooltip";
 import { HexAlphaColorPicker, HexColorInput } from "react-colorful";
 
 type ColorPickerProps = {
@@ -32,6 +37,7 @@ export function ColorPicker(props: ColorPickerProps) {
         className="flex !w-full flex-col gap-4"
       />
       <HexColorInput
+        aria-label="Hex color"
         alpha={true}
         color={color}
         onChange={handleColorChange}
@@ -43,17 +49,27 @@ export function ColorPicker(props: ColorPickerProps) {
 }
 
 export function ColorPickerPopup(
-  props: ColorPickerProps & { trigger: ReactNode }
+  props: ColorPickerProps & { trigger: ReactNode; label: string }
 ) {
   const { color, onChange } = props;
 
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button variant="ghost" className="" size="sm" type="button">
-          {props.trigger}
-        </Button>
-      </PopoverTrigger>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button
+              aria-label={props.label}
+              variant="ghost"
+              size="sm"
+              type="button"
+            >
+              {props.trigger}
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent>{props.label}</TooltipContent>
+      </Tooltip>
       <PopoverContent className="w-full rounded-none border-0 !bg-transparent !p-0 shadow-none drop-shadow-md">
         <ColorPicker
           color={color}

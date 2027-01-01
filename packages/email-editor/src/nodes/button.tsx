@@ -45,8 +45,6 @@ export function ButtonComponent(props: NodeViewProps) {
 
   const [editUrlOpen, setEditUrlOpen] = useState(false);
 
-  console.log(props);
-
   return (
     <NodeViewWrapper
       className={`react-component ${
@@ -112,6 +110,7 @@ export function ButtonComponent(props: NodeViewProps) {
                     }}
                   >
                     <input
+                      aria-label="Button text"
                       type="text"
                       value={text}
                       onChange={(e) => {
@@ -171,6 +170,10 @@ export function ButtonComponent(props: NodeViewProps) {
                         <Button
                           variant="ghost"
                           key={alignment}
+                          aria-label={`Align ${alignment}`}
+                          aria-pressed={
+                            props.node.attrs.alignment === alignment
+                          }
                           className=""
                           size="sm"
                           type="button"
@@ -193,62 +196,55 @@ export function ButtonComponent(props: NodeViewProps) {
               <Separator orientation="vertical" className=" h-6 my-auto" />
               <div>
                 <div className="flex">
-                  <Tooltip>
-                    <TooltipTrigger>
-                      <ColorPickerPopup
-                        trigger={
-                          <div
-                            className="h-4 w-4 rounded border"
-                            style={{
-                              backgroundColor: buttonColor,
-                            }}
-                          />
-                        }
-                        color={buttonColor}
-                        onChange={(color) => {
-                          props.updateAttributes({
-                            buttonColor: color,
-                          });
+                  <ColorPickerPopup
+                    label="Background color"
+                    trigger={
+                      <div
+                        className="h-4 w-4 rounded border"
+                        style={{
+                          backgroundColor: buttonColor,
                         }}
                       />
-                    </TooltipTrigger>
-                    <TooltipContent>Background color</TooltipContent>
-                  </Tooltip>
-                  <Tooltip>
-                    <TooltipTrigger>
-                      <ColorPickerPopup
-                        trigger={
-                          <div className="flex flex-col items-center justify-center gap-[1px]">
-                            <span className="font-bolder font-mono text-xs text-slate-700">
-                              A
-                            </span>
-                            <div
-                              className="h-[2px] w-3"
-                              style={{ backgroundColor: textColor }}
-                            />
-                          </div>
-                        }
-                        color={textColor}
-                        onChange={(color) => {
-                          props.updateAttributes({
-                            textColor: color,
-                          });
-                        }}
-                      />
-                    </TooltipTrigger>
-                    <TooltipContent>Text color</TooltipContent>
-                  </Tooltip>
+                    }
+                    color={buttonColor}
+                    onChange={(color) => {
+                      props.updateAttributes({
+                        buttonColor: color,
+                      });
+                    }}
+                  />
+                  <ColorPickerPopup
+                    label="Text color"
+                    trigger={
+                      <div className="flex flex-col items-center justify-center gap-[1px]">
+                        <span className="font-bolder font-mono text-xs text-slate-700">
+                          A
+                        </span>
+                        <div
+                          className="h-[2px] w-3"
+                          style={{ backgroundColor: textColor }}
+                        />
+                      </div>
+                    }
+                    color={textColor}
+                    onChange={(color) => {
+                      props.updateAttributes({
+                        textColor: color,
+                      });
+                    }}
+                  />
                 </div>
               </div>
               <Separator orientation="vertical" className=" h-6 my-auto" />
               <div>
                 <div className="flex gap-1">
                   <Tooltip>
-                    <TooltipTrigger>
-                      <div className="flex items-center border border-transparent hover:border-border focus-within:border-border gap-1 px-1 py-0.5 rounded-md">
+                    <TooltipTrigger asChild>
+                      <label className="flex items-center border border-transparent hover:border-border focus-within:border-border gap-1 px-1 py-0.5 rounded-md">
                         <ScanIcon className="text-slate-700 h-4 w-4" />
                         <Input
                           value={_radius}
+                          aria-label="Border radius"
                           onChange={(e) =>
                             props.updateAttributes({
                               borderRadius: e.target.value,
@@ -256,16 +252,17 @@ export function ButtonComponent(props: NodeViewProps) {
                           }
                           className="border-0 focus-visible:ring-0 h-6 p-0 w-5"
                         />
-                      </div>
+                      </label>
                     </TooltipTrigger>
                     <TooltipContent>Border radius</TooltipContent>
                   </Tooltip>
                   <Tooltip>
-                    <TooltipTrigger>
-                      <div className="flex items-center border border-transparent hover:border-border focus-within:border-border gap-1 px-1 py-0.5 rounded-md">
+                    <TooltipTrigger asChild>
+                      <label className="flex items-center border border-transparent hover:border-border focus-within:border-border gap-1 px-1 py-0.5 rounded-md">
                         <BorderWidth className="text-slate-700 h-4 w-4" />
                         <Input
                           value={borderWidth}
+                          aria-label="Border width"
                           onChange={(e) =>
                             props.updateAttributes({
                               borderWidth: e.target.value,
@@ -273,30 +270,26 @@ export function ButtonComponent(props: NodeViewProps) {
                           }
                           className="border-0 focus-visible:ring-0 h-6 p-0 w-5"
                         />
-                      </div>
+                      </label>
                     </TooltipTrigger>
                     <TooltipContent>Border width</TooltipContent>
                   </Tooltip>
 
-                  <Tooltip>
-                    <TooltipTrigger>
-                      <ColorPickerPopup
-                        trigger={
-                          <BoxSelectIcon
-                            className="h-4 w-4"
-                            style={{ color: borderColor }}
-                          />
-                        }
-                        color={borderColor}
-                        onChange={(color) => {
-                          props.updateAttributes({
-                            borderColor: color,
-                          });
-                        }}
+                  <ColorPickerPopup
+                    label="Border color"
+                    trigger={
+                      <BoxSelectIcon
+                        className="h-4 w-4"
+                        style={{ color: borderColor }}
                       />
-                    </TooltipTrigger>
-                    <TooltipContent>Border color</TooltipContent>
-                  </Tooltip>
+                    }
+                    color={borderColor}
+                    onChange={(color) => {
+                      props.updateAttributes({
+                        borderColor: color,
+                      });
+                    }}
+                  />
                 </div>
               </div>
               <Separator orientation="vertical" className=" h-6 my-auto" />
