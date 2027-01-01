@@ -7,7 +7,7 @@ metadata:
 
 # useSend
 
-Read the [API contract](https://docs.usesend.com/api-reference/openapi.json) for exact paths, schemas and status codes. The cloud base URL is `https://app.usesend.com/api`. For self-hosted requests use the instance origin followed by `/api`. SDK base URLs take the origin alone.
+Read the [API contract](https://docs.usesend.com/api-reference/openapi.json) for exact paths, schemas and status codes. The cloud REST base URL is `https://app.usesend.com/api`. For self-hosted REST requests use the instance origin followed by `/api`. The TypeScript and Python SDKs take the origin alone. Go's `WithBaseURL` requires the `/api/v1` suffix, for example `https://mail.example.com/api/v1`.
 
 ## Access and setup
 

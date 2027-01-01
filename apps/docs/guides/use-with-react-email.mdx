@@ -69,24 +69,14 @@ const response = await usesend.emails.send({
 
 ### JavaScript
 
-If you're using nodejs, importing `email.jsx` might fail. make sure to add these to your babel config:
-
-```js
-{
-  "plugins": ["@babel/plugin-proposal-class-properties"]
-}
-```
-
-Checkout this [example](https://github.com/usesend/unsend-js-examples/tree/main/react-email-js)
+Save the examples as `email.jsx` and `send.jsx`, remove the `: { url: string }` type annotation from `Email`, and compile the JSX with your project's React build tools before running it in Node.js.
 
 ### TypeScript
 
-Just add `jsx` to your `tsconfig.json`
+For the `.tsx` examples, set `jsx` in your `tsconfig.json`:
 
 ```json
 {
   "compilerOptions": { "jsx": "react-jsx" }
 }
 ```
-
-Checkout this [example](https://github.com/usesend/unsend-js-examples/tree/main/react-email-ts)

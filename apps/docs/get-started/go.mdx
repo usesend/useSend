@@ -1,6 +1,6 @@
 ---
 title: Go
-description: "The useSend Go package lets you interact with the useSend API to send emails, manage contacts, and work with domains. This guide covers basic setup and usage."
+description: "Set up the useSend Go SDK to send emails and manage contacts on cloud or self-hosted instances."
 icon: golang
 ---
 
@@ -46,7 +46,7 @@ If you are running a self-hosted version of useSend, provide the base URL using 
 ```go
 client, err := usesend.NewClient(
     os.Getenv("USESEND_API_KEY"),
-    usesend.WithBaseURL("https://mail.example.com"),
+    usesend.WithBaseURL("https://mail.example.com/api/v1"),
 )
 if err != nil {
     log.Fatal(err)
@@ -54,7 +54,7 @@ if err != nil {
 ```
 
 <Info>
-The base URL should be the root domain only. Do not include `/api/v1`, as the SDK manages API paths internally.
+Include `/api/v1` without a trailing slash. The Go SDK appends paths such as `/emails` directly to this URL.
 </Info>
 
 ### Options
@@ -76,9 +76,6 @@ resp, errResp, err := client.Emails.Send(
         Subject: "useSend email",
         HTML:    "<p>useSend is the best open source product to send emails</p>",
         Text:    "useSend is the best open source product to send emails",
-        Headers: map[string]string{
-            "X-Campaign": "welcome",
-        },
     },
 )
 
@@ -94,7 +91,7 @@ log.Printf("Email queued with ID: %s", resp.EmailID)
 ```
 
 <Info>
-useSend filters reserved headers such as `From` and `X-SES-*`, and drops names or values containing line breaks. It adds `X-Entity-Ref-ID` if absent.
+The current Go SDK's `SendEmailPayload` has no `Headers` field. To set custom email headers, use the REST API or the TypeScript or Python SDK. useSend filters reserved headers such as `From` and `X-SES-*`, and drops names or values containing line breaks. It adds `X-Entity-Ref-ID` if absent.
 </Info>
 
 ## Managing Contacts
