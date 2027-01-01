@@ -11,47 +11,26 @@ useSend's codebase is fully [open-source on github](https://github.com/usesend/u
 Here is the codebase structure
 
 ```
-apps
-├── docs
-├── marketing
-├── web
-packages
-├── eslint-config
-├── sdk
-├── tailwind-config
-├── typescript-config
-├── ui
+apps/
+├── docs               Mintlify documentation
+├── marketing          Public website
+├── smtp-server        SMTP proxy
+└── web                Dashboard, API and background jobs
+packages/
+├── email-editor       Email editor
+├── eslint-config      Shared lint rules
+├── lib                Shared types and utilities
+├── python-sdk         Python SDK
+├── sdk                TypeScript SDK
+├── typescript-config  Shared TypeScript configuration
+└── ui                 Shared UI components
 ```
 
-The `apps` directory contains the code for:
+## Prerequisites
 
-- `web`: Code for our dashboard and email infra
-
-- `marketing`: The code for the landing page of useSend
-
-- `docs`: The documentation that you are currently reading.
-
-The `packages` directory contains the code for:
-
-- `eslint-config` package contains shared ESLint configuration settings
-
-- `sdk` package contains TypeScript SDK for useSend REST API
-
-- `tailwind-config` This package contains a shared Tailwind CSS configuration.
-
-- `typescript-config` This package contains a shared typescript configuration
-
-- `ui` This package is a collection of reusable UI components like buttons, badges, etc
-
-## Running useSend locally
-
-To run useSend locally, you will need to setup the following:
-
-- [AWS](https://aws.amazon.com/) Free tier account will work.
-
-- [Cloudflare](https://www.cloudflare.com/) Free tier account will work.
-
-- [Docker](https://docs.docker.com/engine/install/) Recommended but not mandatory
+- Node.js 22.13 or newer and pnpm 11.11.0, as specified in the root `package.json`.
+- [Docker with Compose](https://docs.docker.com/engine/install/) or your own development PostgreSQL and Redis instances.
+- For real delivery, [AWS](https://aws.amazon.com/) SES and SNS, plus a public callback URL (for example, via Cloudflare Tunnel).
 
 ## Fork and Clone the repo
 
@@ -64,6 +43,7 @@ To run useSend locally, you will need to setup the following:
 
 ```bash
 git clone https://github.com/your-username/usesend.git
+cd usesend
 ```
 
   </Step>
@@ -111,8 +91,7 @@ ln -s ../../.env apps/web/.env
   </Step>
   <Step title="Setup GitHub Oauth (optional)">
   <Note>
-    You don't need this setup if you have `FROM_EMAIL` set in your environment
-    variables. for development email link will logged in the console.
+    If you use email sign-in with `FROM_EMAIL` set, you can skip GitHub setup.
   </Note>
 
 Next, [create a new GitHub App](https://github.com/settings/applications/new). This will allow you to sign in to useSend with your GitHub account.
@@ -129,13 +108,13 @@ and callback URL as:
 http://localhost:3000/api/auth/callback/github
 ```
 
-Once the app is added you can add the Client ID under `GITHUB_ID`and CLIENT SECRET under `GITHUB_SECRET`
+Set `GITHUB_ID` to the client ID and `GITHUB_SECRET` to the client secret.
 
   </Step>
   <Step title="Setup AWS credentials (Optional)">
 
 <Note>
-  You don't need this setup if you are using the local-sen-sns image. But email
+  You don't need this setup if you are using a local SES/SNS emulator. But email
   will not be sent out.
 </Note>
 
@@ -151,7 +130,11 @@ AWS_SECRET_ACCESS_KEY=<secret-access-key>
 
 ## Running useSend locally
 
-We are using a local Postgresql server and a local Redis server. But if you don't have docker you can also manually set these up.
+Run PostgreSQL and Redis in Docker or connect to your own development instances.
+
+<Warning>
+  Check that `DATABASE_URL` points to a disposable development database. `pnpm d` runs `pnpm dx`, which starts the containers and runs `pnpm db:migrate-dev`. That migration command changes the database and can prompt for a reset. To start only the containers, run `pnpm dx:up`.
+</Warning>
 
 ### Option 1: Using Docker Recommended
 

@@ -1,3 +1,8 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { sendEmail } from "~/server/service/email-service";
@@ -5,6 +10,10 @@ import { emailSchema } from "../../schemas/email-schema";
 import { IdempotencyService } from "~/server/service/idempotency-service";
 
 const route = createRoute({
+  operationId: "sendEmail",
+  summary: "Send an email",
+  security: bearerSecurity,
+  description: "Send now or schedule a message. Provide subject or templateId and at least one of text or html, even with a template. Check delivery separately.",
   method: "post",
   path: "/v1/emails",
   request: {
@@ -16,9 +25,9 @@ const route = createRoute({
           .max(256)
           .optional()
           .openapi({
-            description: `Pass the optional Idempotency-Key header to make the request safe to retry. The key can be up to 256 characters. The server stores the canonical request body and behaves as follows:
+            description: `Pass the optional Idempotency-Key header to make the request safe to retry. The key can be up to 256 characters. The server compares the normalized request body and behaves as follows:
 
-- Same key + same request body → returns the original emailId with 200 OK without re-sending.
+- Same key + same request body → returns the original result with 200 OK without re-sending.
 - Same key + different request body → returns 409 Conflict with code: NOT_UNIQUE so you can detect the mismatch.
 - Same key while another request is still being processed → returns 409 Conflict; retry after a short delay or once the first request completes.
 
@@ -36,13 +45,17 @@ Entries expire after 24 hours. Use a unique key per logical send (for example, a
     },
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
+    409: errorResponse("IdempotencyConflict"),
     200: {
       content: {
         "application/json": {
           schema: z.object({ emailId: z.string().optional() }),
         },
       },
-      description: "Retrieve the user",
+      description: "Email accepted for processing",
     },
   },
 });

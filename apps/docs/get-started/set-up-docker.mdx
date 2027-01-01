@@ -1,69 +1,79 @@
 ---
 title: Docker setup for useSend
-description: The following guide will walk you through setting up useSend using Docker. You can choose between a production setup using Docker Compose or a standalone container.
+description: "Configure the production Compose stack or a standalone container, secure first registration and verify the app and SES callback."
 ---
 
-## Prerequisites
+Install [Docker Engine](https://docs.docker.com/engine/install/) and the [Compose plugin](https://docs.docker.com/compose/install/linux/). For a VPS, point a hostname at the server and configure an HTTPS reverse proxy. The examples use `mail.example.com` and a proxy running on the host.
 
-Before you begin, ensure that you have the following installed:
+<Warning>
+  Restrict dashboard access to your IP or VPN until you have signed in. The first registration establishes the default instance admin. Subsequent new users need an invitation. Keep the database, Redis and RustFS console private.
+</Warning>
 
-- Docker
-- Docker Compose (if using the Docker Compose setup)
+## Production Docker Compose
 
-## Option 1: Production Docker Compose Setup
+Download the two files into a new directory. These commands create a new `.env`; keep it out of version control.
 
-This setup includes PostgreSQL, Redis and the useSend application.
-
-1. Download the Docker Compose file from the useSend repository: [compose.yml](https://github.com/usesend/usesend/blob/main/docker/prod/compose.yml)
-2. Navigate to the directory containing the `compose.yml` file.
-3. Create a `.env` file in the same directory. Copy the contents of `.env.selfhost.example`
-4. Run the following command to start the containers:
-
-```
-docker-compose --env-file ./.env up -d
+```sh
+mkdir usesend && cd usesend
+umask 077
+curl -fsSL https://raw.githubusercontent.com/usesend/useSend/main/docker/prod/compose.yml -o compose.yml
+curl -fsSL https://raw.githubusercontent.com/usesend/useSend/main/.env.selfhost.example -o .env
 ```
 
-This will start the PostgreSQL database, Redis and the useSend application containers.
+Fill in `.env` using the [self-hosting overview](/self-hosting/overview):
 
-5. Access the useSend application by visiting `http://localhost:3000` in your web browser.
+| Required by Compose | Value |
+| --- | --- |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Set a user, a strong URL-safe password and a database name. |
+| `DATABASE_URL`, `REDIS_URL` | Keep the example's matching Postgres URL at `postgres:5432` and `redis://redis:6379` for the bundled services. |
+| `NEXTAUTH_URL`, `NEXTAUTH_SECRET` | Your public origin, such as `https://mail.example.com`, and the output of `openssl rand -base64 32`. |
+| `GITHUB_ID`, `GITHUB_SECRET` | GitHub client credentials. Set the callback to `https://mail.example.com/api/auth/callback/github`. |
+| `AWS_DEFAULT_REGION` | Your SES region. Also set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` unless the container has [AWS credentials](/get-started/create-aws-credentials) through a role. |
+| `RUSTFS_ACCESS_KEY`, `RUSTFS_SECRET_KEY` | Generate nonempty values even if image uploads are disabled. The app waits for `rustfs-init`. Existing installations may use `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` as fallbacks. |
 
-## Option 2: Standalone Docker Container
+Leave `EMAIL_CLEANUP_DAYS` unset to keep message content indefinitely. Setting a positive number enables daily content removal after that many days.
 
-If you prefer to host the useSend application on your container provider of choice, you can use the pre-built Docker image from DockerHub or GitHub's Package Registry. Note that you will need to provide your own database and SMTP host.
+By default, Compose publishes the app on all interfaces. For a host reverse proxy, replace the `usesend` service's `ports` entry with the following before starting it. Forward HTTPS to `http://127.0.0.1:3000`, preserving the original host and HTTPS scheme. Block direct external access to port 3000.
 
-1. Pull the useSend Docker image:
-
-```
-docker pull usesend/usesend
-```
-
-Or, if using GitHub's Package Registry:
-
-```
-docker pull ghcr.io/usesend/usesend
-```
-
-2. Run the Docker container, providing the necessary environment variables for your database and SMTP host:
-
-```
-docker run -d \
-  -p 3000:3000 \
-  -e NEXTAUTH_URL="<your-nextauth-url>" \
-  -e NEXTAUTH_SECRET="<your-nextauth-secret>" \
-  -e DATABASE_URL="<your-next-private-database-url>" \
-  -e REDIS_URL="<your-next-private-redis-url>" \
-  -e AWS_ACCESS_KEY_ID="<your-next-private-aws-access-key-id>" \
-  -e AWS_SECRET_ACCESS_KEY="<your-next-private-aws-secret-access-key>" \
-  -e AWS_DEFAULT_REGION="<your-next-private-aws-region>" \
-  -e GITHUB_ID="<your-next-private-github-id>" \
-  -e GITHUB_SECRET="<your-next-private-github-secret>" \
-  usesend/usesend
+```yaml
+ports:
+  - "127.0.0.1:3000:3000"
 ```
 
-Replace the placeholders with your actual database and AWS details.
+Validate the configuration. Fix any missing values before proceeding. The app container **runs database migrations on startup**. Back up an existing database first.
 
-1. Access the useSend application by visiting the URL you provided in the `NEXTAUTH_URL` environment variable in your web browser.
+```sh
+docker compose --env-file .env config --quiet
+docker compose --env-file .env up -d
+docker compose --env-file .env ps -a
+docker compose --env-file .env logs --tail=100 usesend rustfs-init
+```
 
-## Success
+`rustfs-init` should exit with status 0. If the app fails to start, check storage credentials, the database URL and migration logs. Correct the configuration and run `up -d` again. Keep the existing volumes.
 
-You have now successfully set up useSend using Docker. You can start sending emails efficiently. If you encounter any issues or have further questions, please refer to the official useSend documentation or seek assistance from the community.
+## Standalone container
+
+Supply your own PostgreSQL and Redis instances reachable from the container. Use a separate `app.env` with `DATABASE_URL`, `REDIS_URL`, the NextAuth and GitHub pairs above, `AWS_DEFAULT_REGION` and AWS credentials or a role. Use literal `NAME=value` lines without quotes or variable interpolation for `docker run`. The standalone app needs neither the Compose service credentials nor an SMTP server. It also applies database migrations on startup.
+
+```sh
+docker run -d --name usesend --env-file app.env \
+  -p 127.0.0.1:3000:3000 usesend/usesend:latest
+```
+
+## Verify a VPS installation
+
+1. On the VPS, check `GET /api/health`. Expect `{"data":"Healthy"}`.
+
+   ```sh
+   curl -fsS http://127.0.0.1:3000/api/health
+   ```
+
+2. Visit `NEXTAUTH_URL` through the restricted proxy and complete the first GitHub sign-in. Confirm access to **Admin**.
+3. Allow public GET and POST requests to `/api/ses_callback` without a proxy login or redirect. From outside the VPS, run:
+
+   ```sh
+   curl -sS -o /dev/null -w '%{http_code}\n' https://mail.example.com/api/ses_callback
+   ```
+
+   Expect `200`. This checks reachability. Keep SNS signature verification enabled for POST requests.
+4. [Configure SES](/self-hosting/overview#step-3-setting-up-a-region) with the public site origin, verify a sending domain and send a test message. Check the dashboard for `DELIVERED` to confirm delivery updates arrive.

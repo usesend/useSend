@@ -1,8 +1,16 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { emailTimeSeries as emailTimeSeriesService } from "~/server/service/dashboard-service";
 
 const route = createRoute({
+  operationId: "getEmailTimeSeries",
+  summary: "Get email activity over time",
+  security: bearerSecurity,
   method: "get",
   path: "/v1/analytics/email-time-series",
   request: {
@@ -17,6 +25,8 @@ const route = createRoute({
     }),
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
     200: {
       description: "Retrieve email time series data",
       content: {

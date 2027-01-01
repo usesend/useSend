@@ -11,31 +11,31 @@ description: "A guide on how to use useSend with React Email"
 
 <CodeGroup>
   ```sh npm
-  npm install usesend-js @react-email/render
+  npm install usesend-js @react-email/render @react-email/html @react-email/button
   ```
 
 ```sh yarn
-yarn add usesend-js @react-email/render
+yarn add usesend-js @react-email/render @react-email/html @react-email/button
 ```
 
 ```sh pnpm
-pnpm add usesend-js @react-email/render
+pnpm add usesend-js @react-email/render @react-email/html @react-email/button
 ```
 
 ```sh bun
-bun add usesend-js @react-email/render
+bun add usesend-js @react-email/render @react-email/html @react-email/button
 ```
 
 </CodeGroup>
 
 ## Create an email template
 
-```tsx
+```tsx email.tsx
 import * as React from "react";
 import { Html } from "@react-email/html";
 import { Button } from "@react-email/button";
 
-export function Email(props) {
+export function Email(props: { url: string }) {
   const { url } = props;
 
   return (
@@ -48,14 +48,14 @@ export function Email(props) {
 
 ## Send an email using useSend
 
-```ts
+```tsx send.tsx
 import { UseSend } from "usesend-js";
 import { render } from "@react-email/render";
 import { Email } from "./email";
 
-const usesend = new UseSend("us_your_usesend_api_key");
+const usesend = new UseSend(process.env.USESEND_API_KEY);
 
-  const html = await render(<Email url="https://usesend.com" />);
+const html = await render(<Email url="https://usesend.com" />);
 
 const response = await usesend.emails.send({
   to: "hello@usesend.com",

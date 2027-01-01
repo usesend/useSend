@@ -1,12 +1,17 @@
+import { apiErrors, bearerSecurity } from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { ContactBookSchema } from "~/lib/zod/contact-book-schema";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { getContactBooks as getContactBooksService } from "~/server/service/contact-book-service";
 
 const route = createRoute({
+  operationId: "listContactBooks",
+  summary: "List contact books",
+  security: bearerSecurity,
   method: "get",
   path: "/v1/contactBooks",
   responses: {
+    ...apiErrors,
     200: {
       content: {
         "application/json": {

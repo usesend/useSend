@@ -33,65 +33,77 @@ icon: node-js
 
   </Step>
   <Step title="Initialize SDK">
-    Get the API key from the [useSend dashboard](https://app.usesend.com/dev-settings/api-keys) and initialize the SDK
+    Store your [API key](https://app.usesend.com/dev-settings/api-keys) in the server-only environment variable `USESEND_API_KEY`. Run these examples in a Node.js ES module, such as `send.mjs`.
 
     ```javascript
     import { UseSend } from "usesend-js";
 
-    const usesend = new UseSend("us_12345");
+    const usesend = new UseSend(process.env.USESEND_API_KEY);
     ```
 
     If you are running a self-hosted version of useSend, pass the base URL as the
-    second argument:
+    second argument or set `USESEND_BASE_URL`. Use the site origin without `/api/v1`:
 
     ```javascript
-    const usesend = new UseSend("us_12345", "https://app.usesend.com");
+    const usesend = new UseSend(process.env.USESEND_API_KEY, "https://mail.example.com");
     ```
 
   </Step>
   <Step title="Send Email">
+    Use your verified sending domain and a recipient you control.
+
     ```javascript
-    usesend.emails.send({
-      to: "hello@acme.com",
-      from: "hello@company.com",
-      subject: "useSend email",
-      html: "<p>useSend is the best open source product to send emails</p>",
-      text: "useSend is the best open source product to send emails",
+    const { data, error } = await usesend.emails.send({
+      to: "recipient@example.com",
+      from: "hello@yourdomain.com",
+      subject: "Welcome",
+      html: "<p>Thanks for signing up!</p>",
+      text: "Thanks for signing up!",
       headers: {
         "X-Campaign": "welcome",
       },
     });
+
+    if (error) throw error;
+    console.log("Email ID:", data?.emailId);
     ```
 
-    > Custom headers are forwarded as-is. useSend only manages the `X-Usesend-Email-ID` and `References` headers.
+    useSend filters reserved headers such as `From` and `X-SES-*`, and drops names or values containing line breaks. It adds `X-Entity-Ref-ID` if absent.
+
+    For retries, pass `{ idempotencyKey: "welcome-signup-123" }` as the second argument to `send`. Choose a unique key per signup and reuse it only for the same payload within 24 hours.
+  </Step>
+  <Step title="Verify delivery">
+    An email ID indicates acceptance. Check the dashboard for `DELIVERED`, or use a `FULL` key to [get the email](/api-reference/emails/get-email) and inspect `emailEvents`. If you see `FAILED` or `SUPPRESSED`, check the reason before retrying. A `SENDING` key cannot read back messages.
   </Step>
 </Steps>
 
-## Adding contacts programatically
+## Adding contacts programmatically
 
 <Steps>
   <Step title="Get the contact book id">
-    Get the contact book id from the [useSend dashboard](https://app.usesend.com/contacts/). Copy the contact book id
+    Use a `FULL` key and copy the contact book ID from the [useSend dashboard](https://app.usesend.com/contacts/). New books enable double opt-in by default, so use an address you control for testing.
   </Step>
   <Step title="Add contacts">
 
     ```javascript
-    usesend.contacts
-      .create("clzeydgeygff", {
-        email: "hey@koushik.dev",
-        firstName: "Koushik",
-        lastName: "KM",
-      })
+    const bookId = "clzeydgeygff";
+    const contact = await usesend.contacts.create(bookId, {
+      email: "subscriber@example.com",
+      firstName: "Jane",
+    });
+    if (contact.error) throw contact.error;
+    const contactId = contact.data?.contactId;
+    if (!contactId) throw new Error("Missing contact ID");
     ```
 
   </Step>
 
   <Step title="Update contact">
     ```javascript
-    usesend.contacts.update("clzeydgeygff", contactId, {
-      firstName: "Koushik",
-      lastName: "KM",
+    const updated = await usesend.contacts.update(bookId, contactId, {
+      lastName: "Smith",
     });
+    if (updated.error) throw updated.error;
     ```
   </Step>
 </Steps>

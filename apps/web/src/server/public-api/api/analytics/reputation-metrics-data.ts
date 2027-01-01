@@ -1,8 +1,16 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { reputationMetricsData as reputationMetricsDataService } from "~/server/service/dashboard-service";
 
 const route = createRoute({
+  operationId: "getReputationMetrics",
+  summary: "Get reputation metrics",
+  security: bearerSecurity,
   method: "get",
   path: "/v1/analytics/reputation-metrics",
   request: {
@@ -13,6 +21,8 @@ const route = createRoute({
     }),
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
     200: {
       description: "Retrieve reputation metrics data",
       content: {

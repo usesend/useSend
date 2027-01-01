@@ -9,6 +9,10 @@ import { isSelfHosted } from "~/utils/common";
 import { UnsendApiError } from "./api-error";
 import type { Team, ApiKey } from "@prisma/client";
 import { logger } from "../logger/log";
+import {
+  bearerSecurity,
+  registerApiComponents,
+} from "~/server/public-api/openapi";
 
 // Define AppEnv for Hono context
 export type AppEnv = {
@@ -80,20 +84,18 @@ export function getApp() {
     await next();
   });
 
-  // The OpenAPI documentation will be available at /doc
-  app.doc("/v1/doc", (c) => ({
+  registerApiComponents(app);
+  app.doc("/v1/doc", () => ({
     openapi: "3.0.0",
     info: {
       version: "1.0.0",
       title: "useSend API",
+      description:
+        "Cloud requests share a team limit (default: 2 requests per second). Check X-RateLimit-Limit, X-RateLimit-Remaining and X-RateLimit-Reset (Unix seconds). On 429 wait Retry-After seconds. Only single and batch email sends support Idempotency-Key, scoped to the team for 24 hours.",
     },
-    servers: [{ url: `${env.NEXTAUTH_URL}/api` }],
+    servers: [{ url: `${env.NEXTAUTH_URL.replace(/\/+$/, "")}/api` }],
+    security: bearerSecurity,
   }));
-
-  app.openAPIRegistry.registerComponent("securitySchemes", "Bearer", {
-    type: "http",
-    scheme: "bearer",
-  });
 
   app.get("/v1/ui", swaggerUI({ url: "/api/v1/doc" }));
 

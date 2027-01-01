@@ -1,3 +1,8 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { bulkAddContacts } from "~/server/service/contact-service";
@@ -12,6 +17,10 @@ const contactSchema = z.object({
 });
 
 const route = createRoute({
+  operationId: "bulkCreateContacts",
+  summary: "Add contacts in bulk",
+  security: bearerSecurity,
+  description: "Queue up to 1,000 contacts for import into one book. The count reflects queued entries.",
   method: "post",
   path: "/v1/contactBooks/{contactBookId}/contacts/bulk",
   request: {
@@ -40,6 +49,9 @@ const route = createRoute({
     },
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
+    404: errorResponse("NotFound"),
     200: {
       content: {
         "application/json": {

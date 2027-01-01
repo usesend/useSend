@@ -1,10 +1,10 @@
 ---
 title: SMTP support
 description: "A guide to integrate useSend with SMTP"
-icon: envelope  
+icon: envelope
 ---
 
-## Prerequisites 
+## Prerequisites
 
 You will need an API key and a verified domain to get the most out of this guide:
 
@@ -15,28 +15,26 @@ You will need an API key and a verified domain to get the most out of this guide
 
 To set up your SMTP integration, you'll need to provide the following credentials:
 
-- **Host:** ```smtp.usesend.com```
-- **Port:** ```465```, ```587```, ```2465```, or ```2587```
-- **Username:** ```usesend```
-- **Password:** ```YOUR-API-KEY```
+- **Host:** `smtp.usesend.com`
+- **Implicit TLS:** `465` or `2465`
+- **STARTTLS:** `587` or `2587`
+- **Username:** `usesend`
+- **Password:** Your useSend API key
 
 ## Example with Nodemailer
 
-Following example with Nodemailer shows how you can send mails with SMTP support from useSend and Nodemailer.
+Install `nodemailer`, set `USESEND_API_KEY` on the server, and replace the addresses below. For implicit TLS, start the encrypted connection immediately:
 
 ```javascript
 const nodemailer = require("nodemailer");
 
 const transporter = nodemailer.createTransport({
   host: "smtp.usesend.com",
-  port: 465,
-  secure: false,
+  port: 465, // or 2465
+  secure: true,
   auth: {
     user: "usesend",
-    pass: "us_123",
-  },
-  tls: {
-    rejectUnauthorized: false,
+    pass: process.env.USESEND_API_KEY,
   },
 });
 
@@ -44,15 +42,32 @@ const mailOptions = {
   to: "sender@example.com",
   from: "hello@example.com",
   subject: "Testing SMTP",
-  html: "<strong>THIS IS USING SMTP,</strong><p>useSend is the best open source sending platform<p><p>check out <a href='https://usesend.com'>usesend.com</a>",
-  text: "hello,\n\nuseSend is the best open source sending platform",
+  text: "Hello from useSend!",
 };
 
 transporter.sendMail(mailOptions, (error, info) => {
   if (error) {
     console.error("Error sending email:", error);
   } else {
-    console.log("Email sent successfully:", info.response);
+    console.log("Accepted by the relay:", info.response);
   }
 });
 ```
+
+For STARTTLS, replace the transporter above with this one. `requireTLS` makes the send fail if the server cannot upgrade the connection. Both examples keep certificate validation enabled.
+
+```javascript
+const transporter = nodemailer.createTransport({
+  host: "smtp.usesend.com",
+  port: 587, // or 2587
+  secure: false,
+  requireTLS: true,
+  auth: { user: "usesend", pass: process.env.USESEND_API_KEY },
+});
+```
+
+Send a message to an address you control and check delivery in the dashboard. The proxy validates the API key upstream during relay, so a successful SMTP login alone is insufficient.
+
+## Self-hosted SMTP
+
+The [SMTP proxy](/self-hosting/overview#step-5-smtp-proxy-server-optional) starts the implicit TLS listeners on 465 and 2465 only when **both** `USESEND_API_KEY_PATH` (TLS private key file) and `USESEND_API_CERT_PATH` (certificate chain file) are set. Mount both files read-only and connect using a hostname covered by the certificate. The proxy also uses these files for STARTTLS.

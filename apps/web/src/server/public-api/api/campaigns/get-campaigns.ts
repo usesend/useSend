@@ -1,3 +1,8 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { CampaignStatus } from "@prisma/client";
 import { PublicAPIApp } from "~/server/public-api/hono";
@@ -6,6 +11,9 @@ import { getCampaigns as listCampaigns } from "~/server/service/campaign-draft-s
 const statuses = Object.values(CampaignStatus) as [CampaignStatus];
 
 const route = createRoute({
+	operationId: "listCampaigns",
+	summary: "List campaigns",
+	security: bearerSecurity,
 	method: "get",
 	path: "/v1/campaigns",
 	request: {
@@ -25,6 +33,8 @@ const route = createRoute({
 		}),
 	},
 	responses: {
+		...apiErrors,
+		400: errorResponse("BadRequest"),
 		200: {
 			description: "Get list of campaigns",
 			content: {

@@ -2,6 +2,7 @@
   "$schema": "https://mintlify.com/docs.json",
   "theme": "maple",
   "name": "useSend",
+  "description": "Send and track email, manage contacts and campaigns, and self-host useSend with Amazon SES.",
   "colors": {
     "primary": "#21453D",
     "light": "#E6FAF5",
@@ -35,7 +36,12 @@
           },
           {
             "group": "Self Hosting",
-            "pages": ["self-hosting/overview", "self-hosting/railway"]
+            "pages": [
+              "self-hosting/overview",
+              "get-started/create-aws-credentials",
+              "get-started/set-up-docker",
+              "self-hosting/railway"
+            ]
           },
           {
             "group": "Guides",
@@ -154,7 +160,7 @@
       "display": "interactive"
     },
     "mdx": {
-      "server": "https://mintlify.com/api",
+      "server": "https://app.usesend.com/api",
       "auth": {
         "method": "bearer"
       }
@@ -180,6 +186,6 @@
     }
   },
   "contextual": {
-    "options": ["copy", "view", "chatgpt", "claude", "perplexity"]
+    "options": ["copy", "view", "download-spec", "chatgpt", "claude", "perplexity"]
   }
 }

@@ -23,29 +23,30 @@ Create a new client using your API key.
 package main
 
 import (
-    "context"
     "log"
+    "os"
 
     usesend "github.com/usesend/usesend-go"
 )
 
 func main() {
-    client, err := usesend.NewClient("us_12345")
+    client, err := usesend.NewClient(os.Getenv("USESEND_API_KEY"))
     if err != nil {
         log.Fatal(err)
     }
+    log.Printf("Initialized %T", client)
 }
 ```
 
-API keys can also be supplied via the `USESEND_API_KEY` environment variable.
+Set `USESEND_API_KEY` before running this example. To use the following send or contact snippets, import `"context"` and add the snippet inside `main` after initialization.
 
 ### Self-Hosted Setup
 
 If you are running a self-hosted version of useSend, provide the base URL using `WithBaseURL`.
 ```go
 client, err := usesend.NewClient(
-    "us_12345",
-    usesend.WithBaseURL("https://app.usesend.com"),
+    os.Getenv("USESEND_API_KEY"),
+    usesend.WithBaseURL("https://mail.example.com"),
 )
 if err != nil {
     log.Fatal(err)
@@ -93,7 +94,7 @@ log.Printf("Email queued with ID: %s", resp.EmailID)
 ```
 
 <Info>
-Custom headers are forwarded as-is. useSend only manages the `X-Usesend-Email-ID` and `References` headers.
+useSend filters reserved headers such as `From` and `X-SES-*`, and drops names or values containing line breaks. It adds `X-Entity-Ref-ID` if absent.
 </Info>
 
 ## Managing Contacts
@@ -127,7 +128,7 @@ log.Printf("Contact ID: %s", contact.ContactID)
 
 ### Update Contacts
 ```go
-contact, apiErr, err := client.Contacts.Update(
+_, apiErr, err := client.Contacts.Update(
     context.Background(),
     "contactBook_123",
     "contact_456",

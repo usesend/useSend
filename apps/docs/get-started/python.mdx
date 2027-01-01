@@ -48,13 +48,14 @@ data, err = client.emails.send(payload)
 print(data or err)
 ```
 
-useSend forwards your custom headers to SES. Only the `X-Usesend-Email-ID` and `References` headers are managed automatically.
+useSend filters reserved headers such as `From` and `X-SES-*`, and drops names or values containing line breaks. It adds `X-Entity-Ref-ID` if absent.
 
 Attachments and scheduling:
 
 ```python
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
+send_at = datetime.now(timezone.utc) + timedelta(minutes=10)
 payload: types.EmailCreate = {
     "to": ["user1@example.com", "user2@example.com"],
     "from": "no-reply@yourdomain.com",
@@ -63,7 +64,7 @@ payload: types.EmailCreate = {
     "attachments": [
         {"filename": "report.txt", "content": "SGVsbG8gd29ybGQ="},  # base64
     ],
-    "scheduledAt": datetime.utcnow() + timedelta(minutes=10),
+    "scheduledAt": send_at.isoformat().replace("+00:00", "Z"),
 }
 data, err = client.emails.create(payload)
 ```
@@ -89,9 +90,10 @@ email, err = client.emails.get("email_123")
 Update schedule time:
 
 ```python
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
-update: types.EmailUpdate = {"scheduledAt": datetime.utcnow() + timedelta(hours=1)}
+send_at = datetime.now(timezone.utc) + timedelta(hours=1)
+update: types.EmailUpdate = {"scheduledAt": send_at.isoformat().replace("+00:00", "Z")}
 data, err = client.emails.update("email_123", update)
 ```
 

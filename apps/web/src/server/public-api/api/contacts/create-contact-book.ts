@@ -1,3 +1,8 @@
+import {
+  apiErrors,
+  bearerSecurity,
+  errorResponse,
+} from "~/server/public-api/openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import { ContactBookSchema } from "~/lib/zod/contact-book-schema";
 import { db } from "~/server/db";
@@ -10,6 +15,9 @@ import {
 import { withPlanLimitLock } from "~/server/service/plan-limit-lock";
 
 const route = createRoute({
+  operationId: "createContactBook",
+  summary: "Create a contact book",
+  security: bearerSecurity,
   method: "post",
   path: "/v1/contactBooks",
   request: {
@@ -32,6 +40,8 @@ const route = createRoute({
     },
   },
   responses: {
+    ...apiErrors,
+    400: errorResponse("BadRequest"),
     200: {
       content: {
         "application/json": {

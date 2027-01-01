@@ -19,11 +19,12 @@ Webhooks allow you to receive HTTP POST requests to your server when events occu
 
   </Step>
   <Step title="Add webhook in dashboard">
-    Go to [Webhooks](https://app.usesend.com/webhooks) in your useSend dashboard and create a new webhook:
+    As a team admin, go to [Webhooks](https://app.usesend.com/webhooks) in your useSend dashboard and create a new webhook:
 
     - Enter your endpoint URL
     - Select which events you want to receive
-    - Copy the signing secret for verification
+    - Optionally select one or more domains. This filters events associated with a domain; events without a domain still match.
+    - Store the signing secret as `USESEND_WEBHOOK_SECRET` on your server. After using **Rotate secret**, update your receiver with the new value.
 
   </Step>
   <Step title="Verify webhook signatures">
@@ -35,11 +36,13 @@ Webhooks allow you to receive HTTP POST requests to your server when events occu
 
 ### Email events
 
+The following event names are defined in the SDK. The SES callback handles nine of them. Local state changes such as `email.queued`, `email.failed`, `email.cancelled` and `email.suppressed` may have no webhook. Check the dashboard or [email history](/api-reference/emails/get-email) for these states.
+
 | Event                     | Description                                          |
 | ------------------------- | ---------------------------------------------------- |
 | `email.queued`            | Email has been queued for sending                    |
-| `email.sent`              | Email has been sent to the recipient's mail server   |
-| `email.delivered`         | Email was successfully delivered                     |
+| `email.sent`              | SES accepted the message for sending                 |
+| `email.delivered`         | The recipient's mail server accepted the message     |
 | `email.delivery_delayed`  | Email delivery is being retried                      |
 | `email.bounced`           | Email bounced (permanent or temporary)               |
 | `email.rejected`          | Email was rejected                                   |
@@ -103,6 +106,8 @@ Each webhook request includes a JSON payload with the following structure. See [
 | `data`      | Event-specific data (varies by event type) |
 | `attempt`   | Delivery attempt number (1-6)              |
 
+The HTTP payload includes `version`, `teamId` and `attempt`. The TypeScript SDK's `WebhookEvent` type exposes `id`, `type`, `createdAt` and `data`.
+
 ## Request headers
 
 Each webhook request includes the following headers:
@@ -147,10 +152,9 @@ bun add usesend-js
 ### Next.js App Router
 
 ```typescript
-import { UseSend } from "usesend-js";
+import { Webhooks } from "usesend-js";
 
-const usesend = new UseSend("us_your_api_key");
-const webhooks = usesend.webhooks(process.env.USESEND_WEBHOOK_SECRET!);
+const webhooks = new Webhooks(process.env.USESEND_WEBHOOK_SECRET!);
 
 export async function POST(request: Request) {
   try {
@@ -237,9 +241,15 @@ import { createHmac, timingSafeEqual } from "crypto";
 function verifyWebhook(
   secret: string,
   rawBody: string,
-  signature: string,
-  timestamp: string,
+  signature: string | null,
+  timestamp: string | null,
 ): boolean {
+  if (!secret || !signature || !timestamp) return false;
+  const sentAt = Number(timestamp);
+  if (!Number.isFinite(sentAt) || Math.abs(Date.now() - sentAt) > 5 * 60 * 1000) {
+    return false;
+  }
+
   const expectedSignature = createHmac("sha256", secret)
     .update(`${timestamp}.${rawBody}`)
     .digest("hex");
@@ -254,11 +264,18 @@ function verifyWebhook(
   return timingSafeEqual(expected, received);
 }
 
-// Usage
-const signature = request.headers.get("X-UseSend-Signature");
-const timestamp = request.headers.get("X-UseSend-Timestamp");
-
-const isValid = verifyWebhook(secret, rawBody, signature, timestamp);
+export async function POST(request: Request) {
+  const rawBody = await request.text();
+  const valid = verifyWebhook(
+    process.env.USESEND_WEBHOOK_SECRET ?? "",
+    rawBody,
+    request.headers.get("X-UseSend-Signature"),
+    request.headers.get("X-UseSend-Timestamp"),
+  );
+  if (!valid) return new Response("Invalid signature", { status: 400 });
+  // Parse the verified body and deduplicate by call ID before processing.
+  return new Response("ok");
+}
 ```
 
 ## Retry behavior
@@ -298,8 +315,8 @@ After 6 failed attempts, the webhook call is marked as failed.
     useSend and haven't been tampered with.
   </Accordion>
   <Accordion title="Check timestamps">
-    The SDK rejects signatures older than 5 minutes by default. This prevents
-    replay attacks.
+    The SDK checks that the timestamp is within ±5 minutes of your server's
+    clock by default. Deduplicate calls even inside that window.
   </Accordion>
   <Accordion title="Use HTTPS">
     Always use HTTPS endpoints in production to encrypt webhook data in transit.
@@ -312,9 +329,9 @@ You can send a test webhook from the dashboard to verify your endpoint is workin
 
 1. Go to [Webhooks](https://app.usesend.com/webhooks)
 2. Click on your webhook
-3. Click "Send Test" to send a test event
+3. Click **Test webhook** to send a test event
 
-The test event will have type `webhook.test` with the following payload:
+The test event has type `webhook.test`. A 2xx response confirms receipt of this test only. To exercise a bounce handler, test it separately with a signed `email.bounced` event. Here is the test event's `data` field:
 
 ```json
 {
@@ -360,19 +377,19 @@ Most email events share a common base structure:
   status: string;          // Email status (e.g., "DELIVERED", "BOUNCED")
   from: string;            // Sender email address
   to: string[];            // Recipient email addresses
-  occurredAt: string;      // ISO 8601 timestamp
+  occurredAt: string;      // SES mail timestamp, or processing time if absent
   subject?: string;        // Email subject
-  campaignId?: string;     // Campaign ID (if from a campaign)
-  contactId?: string;      // Contact ID (if sent to a contact)
-  domainId?: number;       // Domain ID
-  templateId?: string;     // Template ID (if using a template)
-  metadata?: object;       // Custom metadata you attached to the email
+  campaignId?: string | null;
+  contactId?: string | null;
+  domainId?: number | null;
+  templateId?: string;     // Defined in the SDK; omitted by the SES parser
+  metadata?: object;       // Event details derived from SES, such as delayType
 }
 ```
 
 #### email.bounced
 
-Includes additional bounce details:
+`to` lists the original message recipients. `bounce.message` uses the first bounced recipient's diagnostic code, when available. Do not mark every address in `to` as bounced.
 
 ```typescript
 {
@@ -425,7 +442,7 @@ Includes open tracking details:
     timestamp: string;     // When the email was opened
     userAgent?: string;    // Browser/client user agent
     ip?: string;           // IP address
-    platform?: string;     // Detected platform
+    platform?: string;     // Defined in the SDK; omitted by the SES parser
   }
 }
 ```
@@ -442,7 +459,7 @@ Includes click tracking details:
     url: string;           // The clicked URL
     userAgent?: string;    // Browser/client user agent
     ip?: string;           // IP address
-    platform?: string;     // Detected platform
+    platform?: string;     // Defined in the SDK; omitted by the SES parser
   }
 }
 ```
@@ -458,8 +475,8 @@ All contact events (`contact.created`, `contact.updated`, `contact.deleted`) inc
   contactBookId: string;   // Contact book ID
   subscribed: boolean;     // Subscription status
   properties: object;      // Custom properties
-  firstName?: string;      // First name
-  lastName?: string;       // Last name
+  firstName?: string | null;
+  lastName?: string | null;
   createdAt: string;       // ISO 8601 timestamp
   updatedAt: string;       // ISO 8601 timestamp
 }
@@ -479,9 +496,10 @@ All domain events (`domain.created`, `domain.verified`, `domain.updated`, `domai
   updatedAt: string;       // ISO 8601 timestamp
   clickTracking: boolean;  // Click tracking enabled
   openTracking: boolean;   // Open tracking enabled
-  subdomain?: string;      // Subdomain for tracking
-  dkimStatus?: string;     // DKIM verification status
-  spfDetails?: string;     // SPF record details
-  dmarcAdded?: boolean;    // DMARC record added
+  subdomain?: string | null;
+  sesTenantId?: string | null;
+  dkimStatus?: string | null;
+  spfDetails?: string | null;
+  dmarcAdded?: boolean | null;
 }
 ```
