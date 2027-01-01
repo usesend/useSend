@@ -1,10 +1,31 @@
 import { SendEmailCommand, SESv2Client } from "@aws-sdk/client-sesv2";
+import { simpleParser } from "mailparser";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { sendRawEmail } from "~/server/aws/ses";
+import {
+  inlineImage,
+  inlineImageHtml,
+  inlineImageText,
+  ordinaryPdf,
+} from "~/test/fixtures/inline-attachments";
 import { createUnsubscribeUrl } from "~/server/utils/unsubscribe-link";
 
 function unfold(raw: string) {
   return raw.replace(/\r\n[ \t]+/g, " ");
+}
+
+type MimeTree = string | [string, ...MimeTree[]];
+
+function mimeTree(raw: string): MimeTree {
+  const headers = unfold(raw.split("\r\n\r\n", 1)[0]!);
+  const contentType = /^Content-Type: ([^;\r\n]+)/im.exec(headers)?.[1];
+  if (!contentType) throw new Error("MIME part has no Content-Type");
+
+  const boundary = /; boundary="([^"]+)"/i.exec(headers)?.[1];
+  if (!boundary) return contentType;
+
+  const children = raw.split(`\r\n--${boundary}`).slice(1, -1);
+  return [contentType, ...children.map((part) => mimeTree(part.slice(2)))];
 }
 
 function mockSesSend() {
@@ -55,10 +76,8 @@ describe("sendRawEmail", () => {
     const command = sendSpy.mock.calls[0]![0] as unknown as SendEmailCommand;
     expect(command).toBeInstanceOf(SendEmailCommand);
 
-    return {
-      input: command.input,
-      raw: Buffer.from(command.input.Content!.Raw!.Data!).toString("utf8"),
-    };
+    const bytes = Buffer.from(command.input.Content!.Raw!.Data!);
+    return { input: command.input, raw: bytes.toString("utf8"), bytes };
   }
 
   it("passes configuration set and tenant to SES", async () => {
@@ -143,6 +162,65 @@ describe("sendRawEmail", () => {
       Buffer.from("attachment body").toString("base64"),
     );
   });
+
+  it.each([
+    {
+      name: "CID image and PDF",
+      attachments: [inlineImage, ordinaryPdf],
+      tree: [
+        "multipart/mixed",
+        [
+          "multipart/alternative",
+          "text/plain",
+          ["multipart/related", "text/html", "image/png"],
+        ],
+        "application/pdf",
+      ],
+    },
+    {
+      name: "ordinary PDF",
+      attachments: [ordinaryPdf],
+      tree: [
+        "multipart/mixed",
+        ["multipart/alternative", "text/plain", "text/html"],
+        "application/pdf",
+      ],
+    },
+  ])(
+    "builds and decodes the expected MIME for $name",
+    async ({ attachments, tree }) => {
+      const { raw, bytes } = await buildRawMessage({
+        attachments,
+        html: inlineImageHtml,
+        text: inlineImageText,
+        isBulk: false,
+      });
+
+      expect(mimeTree(raw)).toEqual(tree);
+      const decoded = await simpleParser(bytes, { skipImageLinks: true });
+      expect(decoded.html).toBe(inlineImageHtml);
+      expect(decoded.text).toBe(inlineImageText);
+      expect(decoded.attachments).toHaveLength(attachments.length);
+
+      if (attachments.length === 2) {
+        expect(decoded.attachments[0]).toMatchObject({
+          content: Buffer.from(inlineImage.content, "base64"),
+          contentDisposition: "inline",
+          contentId: "<banner>",
+          contentType: "image/png",
+          filename: inlineImage.filename,
+        });
+      }
+      const pdf = decoded.attachments.at(-1);
+      expect(pdf).toMatchObject({
+        content: Buffer.from(ordinaryPdf.content, "base64"),
+        contentDisposition: "attachment",
+        contentType: "application/pdf",
+        filename: ordinaryPdf.filename,
+      });
+      expect(pdf?.contentId).toBeUndefined();
+    },
+  );
 
   it("omits optional headers and the mixed part when unused", async () => {
     const { raw, input } = await buildRawMessage({

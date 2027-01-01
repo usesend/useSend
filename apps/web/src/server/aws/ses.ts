@@ -18,7 +18,7 @@ import { generateKeyPairSync } from "crypto";
 import nodemailer from "nodemailer";
 import { env } from "~/env";
 import { getAwsCredentialOptions } from "~/server/aws/credentials";
-import { EmailContent } from "~/types";
+import type { EmailContent } from "~/types";
 import { logger } from "../logger/log";
 import { buildHeaders } from "~/server/utils/email-headers";
 import { parseFromAddress } from "~/server/utils/from-address";
@@ -240,7 +240,6 @@ export async function sendRawEmail({
 }: Partial<EmailContent> & {
   region: string;
   configurationSetName: string;
-  attachments?: { filename: string; content: string }[]; // Made attachments optional
   cc?: string[];
   bcc?: string[];
   replyTo?: string[];
@@ -268,6 +267,11 @@ export async function sendRawEmail({
         filename: attachment.filename,
         content: attachment.content,
         encoding: "base64",
+        ...(attachment.contentId && {
+          cid: attachment.contentId,
+          contentType: attachment.contentType,
+          contentDisposition: "inline",
+        }),
       })),
       text,
       replyTo,

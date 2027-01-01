@@ -1,3 +1,6 @@
+import type { z } from "@hono/zod-openapi";
+import type { attachmentSchema } from "~/server/public-api/schemas/email-schema";
+
 export type EmailContent = {
   to: string | string[];
   from: string;
@@ -17,7 +20,4 @@ export type EmailContent = {
   sesTenantId?: string | null;
 };
 
-export type EmailAttachment = {
-  filename: string;
-  content: string;
-};
+export type EmailAttachment = z.infer<typeof attachmentSchema>;
