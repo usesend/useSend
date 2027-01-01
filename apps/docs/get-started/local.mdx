@@ -91,7 +91,7 @@ ln -s ../../.env apps/web/.env
   </Step>
   <Step title="Setup GitHub Oauth (optional)">
   <Note>
-    If you use email sign-in with `FROM_EMAIL` set, you can skip GitHub setup.
+    If you set `FROM_EMAIL`, you can skip GitHub setup and use email sign-in. In development, the server prints the sign-in code and URL in the terminal running `pnpm dev` or `pnpm d`. No sign-in email is sent.
   </Note>
 
 Next, [create a new GitHub App](https://github.com/settings/applications/new). This will allow you to sign in to useSend with your GitHub account.
@@ -156,7 +156,7 @@ http://localhost:3001
 ```
 
 </Step>
-<Step title="Once you login with GitHub you will be prompted with SES settings. You will need to run cloudflare tunnel to add the callback URL">
+<Step title="After signing in, configure the SES callback URL">
 Run the following command to get the URL. Here is the more detailed guide by [cloudflare](https://developers.cloudflare.com/pages/how-to/preview-with-cloudflare-tunnel/)
 ```bash
 cloudflared tunnel --url http://localhost:3000
@@ -186,7 +186,7 @@ pnpm db:migrate-dev
 pnpm dev
 ```
 </Step>
-<Step title="Once you login with GitHub you will be prompted with SES settings. You will need to run cloudflare tunnel to add the callback URL">
+<Step title="After signing in, configure the SES callback URL">
 Run the following command to get the URL. Here is the more detailed guide by [cloudflare](https://developers.cloudflare.com/pages/how-to/preview-with-cloudflare-tunnel/)
 ```bash
 cloudflared tunnel --url http://localhost:3000
