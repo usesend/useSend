@@ -58,7 +58,11 @@ export function ResizableImageTemplate(props: NodeViewProps) {
   const imgRef = useRef<HTMLImageElement>(null);
 
   const [preview, setPreview] = useState<number>();
-  const drag = useRef<{ x: number; width: number } | null>(null);
+  const drag = useRef<{
+    x: number;
+    width: number;
+    cancel: AbortController;
+  } | null>(null);
   const {
     alignment = "center",
     width,
@@ -75,6 +79,10 @@ export function ResizableImageTemplate(props: NodeViewProps) {
   useEffect(() => {
     setWidthState(savedWidth);
     setPreview(undefined);
+    return () => {
+      drag.current?.cancel.abort();
+      drag.current = null;
+    };
   }, [savedWidth]);
   const [openLink, setOpenLink] = useState(false);
   const [openImgSrc, setOpenImgSrc] = useState(false);
@@ -87,6 +95,7 @@ export function ResizableImageTemplate(props: NodeViewProps) {
   }
 
   function revert() {
+    drag.current?.cancel.abort();
     drag.current = null;
     setPreview(undefined);
     setWidthState(savedWidth);
@@ -114,8 +123,24 @@ export function ResizableImageTemplate(props: NodeViewProps) {
         aria-label={`Resize image from ${direction}`}
         onPointerDown={(event) => {
           event.preventDefault();
+          if (drag.current) return;
           event.currentTarget.setPointerCapture(event.pointerId);
-          drag.current = { x: event.clientX, width: imgRef.current!.width };
+          const cancel = new AbortController();
+          drag.current = {
+            x: event.clientX,
+            width: imgRef.current!.width,
+            cancel,
+          };
+          event.currentTarget.ownerDocument.addEventListener(
+            "keydown",
+            (key) => {
+              if (key.key !== "Escape") return;
+              key.preventDefault();
+              key.stopPropagation();
+              revert();
+            },
+            { capture: true, signal: cancel.signal }
+          );
         }}
         onPointerMove={(event) => {
           if (!drag.current) return;
@@ -129,6 +154,9 @@ export function ResizableImageTemplate(props: NodeViewProps) {
           if (drag.current) commitSize(pointerWidth(event.clientX));
         }}
         onPointerCancel={revert}
+        onLostPointerCapture={() => {
+          if (drag.current) revert();
+        }}
         onKeyDown={(event) => {
           if (event.key === "Escape") revert();
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {

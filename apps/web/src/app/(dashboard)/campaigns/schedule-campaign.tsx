@@ -16,12 +16,22 @@ import {
 } from "@usesend/ui/src/popover";
 import { parseSchedule, isFutureSchedule } from "~/lib/schedule";
 import { api } from "~/trpc/react";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { toast } from "@usesend/ui/src/toaster";
 import { Calendar as CalendarIcon } from "lucide-react";
 import { Calendar } from "@usesend/ui/src/calendar";
 import { Campaign } from "@prisma/client";
 import { format } from "date-fns";
+
+// Today's DST transition must not change the labels for another day.
+const timeOptions = Array.from({ length: 96 }, (_, index) => {
+  const hour = Math.floor(index / 4);
+  const minute = String((index % 4) * 15).padStart(2, "0");
+  return {
+    minutes: index * 15,
+    label: `${hour % 12 || 12}:${minute} ${hour < 12 ? "AM" : "PM"}`,
+  };
+});
 
 export const ScheduleCampaign: React.FC<{
   campaign: Partial<Campaign> & { id: string };
@@ -30,6 +40,7 @@ export const ScheduleCampaign: React.FC<{
   const [open, setOpen] = useState(false);
   const [scheduleInput, setScheduleInput] = useState("");
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
+  const [pickerDay, setPickerDay] = useState<Date | null>(null);
   const [now, setNow] = useState(Date.now);
   const valid = isFutureSchedule(selectedDate, now);
   const [isConfirmNow, setIsConfirmNow] = useState(false);
@@ -48,11 +59,13 @@ export const ScheduleCampaign: React.FC<{
     if (scheduledAtTimestamp != null && Number.isFinite(scheduledAtTimestamp)) {
       const scheduledDate = new Date(scheduledAtTimestamp);
       setSelectedDate(scheduledDate);
+      setPickerDay(scheduledDate);
       setScheduleInput(format(scheduledDate, "yyyy-MM-dd HH:mm"));
       return;
     }
 
     setSelectedDate(null);
+    setPickerDay(null);
     setScheduleInput("");
   }, [open, scheduledAtTimestamp]);
 
@@ -109,21 +122,12 @@ export const ScheduleCampaign: React.FC<{
     setScheduleInput(input);
     if (error) setError(null);
     setNow(Date.now());
-    setSelectedDate(parseSchedule(input));
+    const parsed = parseSchedule(input);
+    setSelectedDate(parsed);
+    // A daylight-saving gap invalidates the local time, not the calendar day.
+    const day = input.trim().match(/^(\d{4}-\d{2}-\d{2})\s/)?.[1];
+    setPickerDay(parsed ?? (day ? parseSchedule(`${day} 12:00`) : null));
   };
-
-  // Generate 15-minute time slots from 12:00 AM to 11:45 PM
-  const timeOptions = useMemo(() => {
-    const options: { minutes: number; label: string }[] = [];
-    const base = new Date();
-    base.setHours(0, 0, 0, 0);
-    for (let m = 0; m < 24 * 60; m += 15) {
-      const d = new Date(base);
-      d.setMinutes(m);
-      options.push({ minutes: m, label: format(d, "h:mm a") });
-    }
-    return options;
-  }, []);
 
   const getMinutesOfDay = (d: Date) => d.getHours() * 60 + d.getMinutes();
 
@@ -133,7 +137,7 @@ export const ScheduleCampaign: React.FC<{
   };
 
   const setTimePreserveDate = (minutesFromMidnight: number) => {
-    const base = selectedDate ?? new Date();
+    const base = pickerDay ?? new Date();
     const hours = Math.floor(minutesFromMidnight / 60);
     const minutes = minutesFromMidnight % 60;
     const time = [hours, minutes]
@@ -195,7 +199,8 @@ export const ScheduleCampaign: React.FC<{
                     <div className="flex gap-4 items-start">
                       <Calendar
                         mode="single"
-                        selected={selectedDate ?? undefined}
+                        selected={pickerDay ?? undefined}
+                        defaultMonth={pickerDay ?? undefined}
                         onSelect={(d) => {
                           if (d) setDatePreserveTime(d);
                         }}

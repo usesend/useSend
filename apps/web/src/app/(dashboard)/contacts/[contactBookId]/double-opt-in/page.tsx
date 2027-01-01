@@ -85,8 +85,40 @@ function DoubleOptInEditor({
       event.preventDefault();
       event.returnValue = true;
     }
+    // Next.js handles internal links without triggering beforeunload.
+    function guardNavigation(event: MouseEvent) {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      const link =
+        event.target instanceof Element
+          ? event.target.closest("a[href]")
+          : null;
+      if (
+        !(link instanceof HTMLAnchorElement) ||
+        link.hasAttribute("download") ||
+        (link.target && link.target !== "_self") ||
+        link.origin !== location.origin ||
+        (link.pathname === location.pathname && link.search === location.search)
+      )
+        return;
+      if (!window.confirm("Leave and discard unsaved edits?")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    document.addEventListener("click", guardNavigation, true);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      document.removeEventListener("click", guardNavigation, true);
+    };
   }, [hasIncompleteEdits]);
   const [subject, setSubject] = useState(
     contactBook.doubleOptInSubject ?? DEFAULT_DOUBLE_OPT_IN_SUBJECT,
@@ -128,16 +160,7 @@ function DoubleOptInEditor({
       <div className="mx-auto">
         <div className="mb-4 flex justify-between items-center w-full sm:w-[700px] mx-auto">
           <div className="flex items-center gap-3">
-            <Link
-              href={`/contacts/${contactBook.id}`}
-              onNavigate={(event) => {
-                if (
-                  incomplete &&
-                  !window.confirm("Leave and discard unsaved edits?")
-                )
-                  event.preventDefault();
-              }}
-            >
+            <Link href={`/contacts/${contactBook.id}`}>
               <ArrowLeft className="h-4 w-4" />
             </Link>
             <div>

@@ -261,6 +261,36 @@ describe("mapped uploads and multi-block drag", () => {
     expect(revoke).toHaveBeenCalledTimes(2);
   });
 
+  it.each([false, true])(
+    "follows the original after copying, moving and undoing (redo: %s)",
+    async (redo) => {
+      const pending = pendingUpload();
+      startImageUpload(editor.view, 1, file, () => pending.promise);
+      editor.commands.setTextSelection({ from: 1, to: 5 });
+      const blocks = selectedBlocks(editor.state, 0)!;
+      editor.view.dispatch(
+        dropBlocks(editor.state, blocks, 9, false)!.setMeta(
+          "addToHistory",
+          false,
+        ),
+      );
+      editor.view.dispatch(dropBlocks(editor.state, blocks, 15, true)!);
+      expect(order()).toEqual(["C", "A", "B", "A", "B"]);
+      expect(editor.commands.undo()).toBe(true);
+      expect(order()).toEqual(["A", "B", "C", "A", "B"]);
+      if (redo) expect(editor.commands.redo()).toBe(true);
+      expect(revoke).not.toHaveBeenCalled();
+      const url = "https://example.com/original";
+      pending.resolve(url);
+      await pending.promise;
+      expect(order()).toEqual(
+        redo ? ["C", "A", "B", url, "A", "B"] : [url, "A", "B", "C", "A", "B"],
+      );
+      expect(editor.view.dom.textContent).not.toContain("Uploading");
+      expect(revoke).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("cancels on deletion and ignores late completions after unmount", async () => {
     const pending = pendingUpload();
     startImageUpload(editor.view, 1, file, () => pending.promise);

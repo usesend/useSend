@@ -193,6 +193,29 @@ it("commits width on blur and Enter, cancels on Escape, and follows undo and reo
   const handle = labeled("Resize image from right");
   handle.setPointerCapture = vi.fn();
   Object.defineProperty(img, "width", { value: 140 });
+  await act(async () => {
+    handle.dispatchEvent(
+      new MouseEvent("pointerdown", { bubbles: true, clientX: 0 }),
+    );
+    handle.dispatchEvent(
+      new MouseEvent("pointermove", { bubbles: true, clientX: 20 }),
+    );
+  });
+  expect(labeled("Image width").value).toBe("160");
+  await act(async () => {
+    editor.view.dom.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    handle.dispatchEvent(
+      new MouseEvent("pointerup", { bubbles: true, clientX: 20 }),
+    );
+  });
+  expect(labeled("Image width").value).toBe("140");
+  expect(editor.getJSON()).toEqual(saved);
   for (const [type, clientX] of [
     ["pointerdown", 0],
     ["pointermove", 20],
@@ -406,6 +429,15 @@ it("warns while opt-in work is incomplete and saves the retained edits once repa
   });
   expect(document.body.textContent).toContain("Restore the confirmation link");
   expect(editor.getText()).toContain("Keep this");
+  const sidebar = document.createElement("a");
+  sidebar.href = "/campaigns";
+  document.body.append(sidebar);
+  const navigate = vi.fn((event: MouseEvent) => event.preventDefault());
+  sidebar.addEventListener("click", navigate);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  sidebar.click();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(navigate).not.toHaveBeenCalled();
   await act(async () => {
     vi.advanceTimersByTime(1500);
   });
@@ -422,6 +454,26 @@ it("warns while opt-in work is incomplete and saves the retained edits once repa
     "Restore the confirmation link",
   );
   expect(mutate.mock.calls[0]?.[0].doubleOptInContent).toContain("Keep this");
+  sidebar.click();
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(confirm).toHaveBeenCalledOnce();
+});
+
+it("keeps the chosen day when correcting an invalid clock time", async () => {
+  vi.setSystemTime(new Date(2027, 2, 14, 1, 30));
+  await act(async () =>
+    root.render(createElement(ScheduleCampaign, { campaign: { id: "draft" } })),
+  );
+  await act(async () => document.querySelector("button")!.click());
+  const input = document.querySelector<HTMLInputElement>("#scheduledAt")!;
+  await act(async () => change(input, "2038-03-14 25:30"));
+  await act(async () => labeled("Open date picker").click());
+  const times = Array.from(document.querySelectorAll("button")).filter(
+    (button) => button.textContent === "3:30 AM",
+  );
+  expect(times).toHaveLength(1);
+  await act(async () => times[0]!.click());
+  expect(input.value).toBe("2038-03-14 03:30");
 });
 
 it("clears a previously valid time on invalid input and requires confirmation for Send Now", async () => {

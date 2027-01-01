@@ -2,6 +2,7 @@ import { ReactNodeViewRenderer } from "@tiptap/react";
 import TipTapImage from "@tiptap/extension-image";
 import { PluginKey, Plugin, Transaction } from "@tiptap/pm/state";
 import type { Node } from "@tiptap/pm/model";
+import { isHistoryTransaction } from "@tiptap/pm/history";
 import { Decoration, DecorationSet, EditorView } from "@tiptap/pm/view";
 import { toast } from "@usesend/ui/src/toaster";
 import { ResizableImageTemplate } from "../nodes/image-resize";
@@ -20,8 +21,45 @@ function findSlot(set: DecorationSet, id: number) {
 }
 
 type UploadAction =
-  | { add: Decoration }
-  | { remove: number; position?: number; image?: Node };
+  { add: Decoration } | { remove: number; position?: number; image?: Node };
+
+// Moves and their inverses delete a slice and insert it at another position.
+// A copy can share node identity, so only consider the newly inserted slice
+// and match the widget's offset within it.
+function movedPosition(tr: Transaction, from: number) {
+  const anchor = tr.before.resolve(from);
+  const changes = tr.mapping.maps.flatMap((map, index) => {
+    const ranges: {
+      index: number;
+      start: number;
+      end: number;
+      size: number;
+    }[] = [];
+    map.forEach((start, end, newStart, newEnd) => {
+      if (start === end || newStart === newEnd) {
+        ranges.push({ index, start, end, size: newEnd - newStart });
+      }
+    });
+    return ranges;
+  });
+  for (const deletion of changes) {
+    if (deletion.size) continue;
+    const pos = tr.mapping.slice(0, deletion.index).map(from);
+    if (pos <= deletion.start || pos >= deletion.end) continue;
+    for (const insertion of changes) {
+      if (insertion.size !== deletion.end - deletion.start) continue;
+      const target = tr.mapping
+        .slice(insertion.index + 1)
+        .mapResult(insertion.start + pos - deletion.start);
+      if (
+        !target.deleted &&
+        tr.doc.resolve(target.pos).parent === anchor.parent
+      ) {
+        return target.pos;
+      }
+    }
+  }
+}
 
 function mapUploads(tr: Transaction, set: DecorationSet) {
   const action: UploadAction | undefined = tr.getMeta(uploadKey);
@@ -48,19 +86,11 @@ function mapUploads(tr: Transaction, set: DecorationSet) {
     });
   }
 
-  // A drag deletes and reinserts the same PM node. Follow its identity
-  // only on moves; deleting the original after copying must cancel the upload.
-  if (tr.getMeta("uiEvent") === "drop") {
+  if (tr.getMeta("uiEvent") === "drop" || isHistoryTransaction(tr)) {
     for (const { from, spec } of set.find()) {
       if (findSlot(mapped, spec.id)) continue;
-      const anchor = tr.before.resolve(from);
-      tr.doc.descendants((node, pos) => {
-        if (node === anchor.parent) {
-          restored.push(
-            Decoration.widget(pos + 1 + anchor.parentOffset, spec.dom, spec)
-          );
-        }
-      });
+      const pos = movedPosition(tr, from);
+      if (pos != null) restored.push(Decoration.widget(pos, spec.dom, spec));
     }
   }
   return mapped.add(tr.doc, restored);
