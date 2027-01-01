@@ -7,7 +7,8 @@ const inlineImageTypes = new Set([
   "image/gif",
   "image/webp",
 ]);
-const mimeTypePattern = /^[a-z0-9!#$%&'*+.^_`|~-]+\/[a-z0-9!#$%&'*+.^_`|~-]+$/i;
+const mimeTypePattern =
+  /^[A-Za-z0-9!#$%&'*+.^_`|~-]+\/[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 
 export const attachmentSchema = z
   .object({
@@ -24,7 +25,7 @@ export const attachmentSchema = z
     contentId: z
       .string()
       .regex(
-        /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*(?:@[a-z0-9_-]+(?:\.[a-z0-9_-]+)*)?$/i,
+        /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:@[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)?$/,
         "Invalid attachment content ID",
       )
       .optional()
