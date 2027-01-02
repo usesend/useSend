@@ -10,7 +10,7 @@ export const emailSchema = z
     subject: z.string().min(1).optional().openapi({
       description: "Optional when templateId is provided",
     }),
-    templateId: z.string().optional().openapi({
+    templateId: z.string().min(1).optional().openapi({
       description: "ID of a template from the dashboard",
     }),
     variables: z.record(z.string()).optional(),
@@ -20,14 +20,15 @@ export const emailSchema = z
     text: z.string().min(1).optional().nullable(),
     html: z.coerce.string().min(1).optional().nullable(),
     headers: z.record(z.string().min(1)).optional().openapi({
-      description: "Custom headers. Reserved names and unsafe values are filtered.",
+      description:
+        "Custom headers. Reserved names and unsafe values are filtered.",
     }),
     attachments: z
       .array(
         z.object({
           filename: z.string().min(1),
           content: z.string().min(1), // Consider base64 validation if needed
-        })
+        }),
       )
       .max(10) // Limit attachments array size if desired
       .optional(),
@@ -36,9 +37,12 @@ export const emailSchema = z
   })
   .refine(
     (data) => !!data.subject || !!data.templateId,
-    "Either subject or templateId must be provided."
+    "Either subject or templateId must be provided.",
   )
   .refine(
-    (data) => !!data.text || !!data.html,
-    "Either text or html content must be provided."
+    (data) =>
+      !!data.templateId ||
+      !!data.text ||
+      (!!data.html && !["true", "false"].includes(data.html)),
+    "Provide templateId, text or html.",
   );

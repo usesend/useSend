@@ -943,7 +943,7 @@
         "operationId": "sendEmail",
         "summary": "Send an email",
         "security": [{ "bearerAuth": [] }],
-        "description": "Send now or schedule a message. Provide subject or templateId and at least one of text or html, even with a template. Check delivery separately.",
+        "description": "Send now or schedule a message. Provide a templateId or a subject with text or html. Check delivery separately.",
         "parameters": [
           {
             "schema": {
@@ -978,6 +978,7 @@
                   },
                   "templateId": {
                     "type": "string",
+                    "minLength": 1,
                     "description": "ID of a template from the dashboard"
                   },
                   "variables": {
@@ -1067,7 +1068,7 @@
         "operationId": "sendBatchEmails",
         "summary": "Send a batch of emails",
         "security": [{ "bearerAuth": [] }],
-        "description": "Submit 1–100 messages together. Each needs subject or templateId and at least one of text or html. Use one idempotency key for the entire batch.",
+        "description": "Submit 1–100 messages together. Each needs a templateId or a subject with text or html. Use one idempotency key for the entire batch.",
         "parameters": [
           {
             "schema": {
@@ -1104,6 +1105,7 @@
                     },
                     "templateId": {
                       "type": "string",
+                      "minLength": 1,
                       "description": "ID of a template from the dashboard"
                     },
                     "variables": {
@@ -1163,6 +1165,7 @@
                   },
                   "required": ["to", "from"]
                 },
+                "minItems": 1,
                 "maxItems": 100
               }
             }

@@ -193,6 +193,27 @@ describe("EmailQueueService send retries", () => {
     } as unknown as Parameters<Processor>[0]);
   }
 
+  it("checks all parsed To, CC and BCC mailboxes for the member exemption", async () => {
+    mockDb.email.findUnique.mockResolvedValueOnce({
+      ...email,
+      to: ['"Member, Team" <member@example.com>'],
+      cc: ["Team: a@external.test, b@external.test;"],
+      bcc: ["Other <c@external.test>"],
+    });
+    mockCheckEmailLimit.mockResolvedValueOnce({ isLimitReached: true });
+    await process({ attemptsMade: 0, attempts: 3 });
+    expect(mockCheckEmailLimit).toHaveBeenCalledWith(
+      7,
+      [
+        "member@example.com",
+        "a@external.test",
+        "b@external.test",
+        "c@external.test",
+      ],
+      { id: email.id, recipients: 4 },
+    );
+    expect(mockSendRawEmail).not.toHaveBeenCalled();
+  });
   it("throws a throttled send back to the queue while attempts remain", async () => {
     mockSendRawEmail.mockRejectedValueOnce(throttleError);
 

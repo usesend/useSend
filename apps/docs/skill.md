@@ -17,7 +17,7 @@ Read the [API contract](https://docs.usesend.com/api-reference/openapi.json) for
 
 ## Send and verify
 
-1. Confirm the intended recipients before sending real mail. Supply `from`, `to`, `subject` or `templateId`, and at least one of `text` or `html` even with a template. Reserved headers and unsafe values are filtered. Use UTC timestamps ending in `Z` for scheduling.
+1. Confirm the intended recipients before sending real mail. Supply `from` and `to`, then either `templateId` or `subject` with `text` or `html`. Reserved headers and unsafe values are filtered. Use UTC timestamps ending in `Z` for scheduling.
 2. With [Node.js](https://docs.usesend.com/get-started/nodejs.md), call `await usesend.emails.send(payload, { idempotencyKey })` and check both `error` and `data?.emailId`. Only single and batch sends accept `Idempotency-Key`. Use a distinct key per team and logical send or batch. Retry an unchanged request with the same key within 24 hours. On 409, wait for an in-flight request or resolve the body mismatch. On 429, honor `Retry-After`.
 3. Check the dashboard or use a `FULL` key to inspect `emailEvents` at `GET /v1/emails/{emailId}`. Report delivery only after `DELIVERED`. Investigate `FAILED`, `SUPPRESSED` or bounces before considering another send.
 

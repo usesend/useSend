@@ -1,6 +1,9 @@
 import { TRPCError } from "@trpc/server";
 import { db } from "~/server/db";
-import { renderEmailContent } from "~/server/service/email-render-service";
+import {
+  duplicateEmailContent,
+  renderEmailContent,
+} from "~/server/service/email-render-service";
 import { isStorageConfigured } from "~/server/service/storage-service";
 
 export async function getTemplates(teamId: number, page = 1) {
@@ -91,7 +94,7 @@ export async function duplicateTemplate(teamId: number, templateId: string) {
     data: {
       name: `${template.name} (Copy)`,
       subject: template.subject,
-      content: template.content,
+      content: duplicateEmailContent(template.content),
       html: template.html,
       teamId,
     },

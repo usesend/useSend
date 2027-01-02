@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultTheme } from "@usesend/email-editor/src/theme/tokens";
+import { newBlockId } from "@usesend/email-editor/src/document/ids";
 import {
   createTemplate,
   deleteTemplate,
@@ -113,6 +115,29 @@ describe("templates", () => {
     });
   });
 
+  it("remints v2 block IDs on duplicate without changing variable IDs or the HTML cache", async () => {
+    const blockId = newBlockId();
+    const content = JSON.stringify({
+      type: "doc",
+      sourceKind: "visual",
+      schemaVersion: 2,
+      rendererVersion: 2,
+      theme: { base: defaultTheme, overrides: {} },
+      content: [
+        {
+          type: "paragraph",
+          attrs: { blockId },
+          content: [{ type: "variable", attrs: { id: "firstName" } }],
+        },
+      ],
+    });
+    template.findUnique.mockResolvedValueOnce({ ...source, content });
+    await duplicateTemplate(1, source.id);
+    const data = template.create.mock.calls[0]![0].data;
+    expect(data.html).toBe(source.html);
+    expect(data.content).not.toContain(blockId);
+    expect(data.content).toContain('"id":"firstName"');
+  });
   it("copies editor content and cached HTML", async () => {
     await duplicateTemplate(1, source.id);
     expect(template.create).toHaveBeenCalledWith({

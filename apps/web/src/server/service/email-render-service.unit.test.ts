@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   renderEmailContent,
   renderEmailPreview,
+  prepareCampaignSource,
+  readEmailSource,
+  renderSource,
 } from "~/server/service/email-render-service";
 
 const { write, sign, queue } = vi.hoisted(() => ({
@@ -41,6 +44,43 @@ const content = {
 };
 
 describe("email rendering", () => {
+  it("renders nested classic footers and normalizes multiline preview copy while rejecting subject newlines", async () => {
+    const json = JSON.stringify({
+      type: "doc",
+      content: [
+        {
+          type: "blockquote",
+          content: [
+            {
+              type: "unsubscribeFooter",
+              content: content.content[0]!.content.slice(-1),
+            },
+          ],
+        },
+      ],
+    });
+    const options = {
+      kind: "campaign",
+      purpose: "delivery",
+      subject: "Hello",
+      previewText: "News\r\nfor\nAda",
+      actions: { unsubscribe: "https://example.test/off" },
+    } as const;
+    await expect(
+      prepareCampaignSource({ ...options, content: json }),
+    ).resolves.toContain("{{unsend_unsubscribe_url}}");
+    const source = readEmailSource({ content: json });
+    const result = await renderSource(source, options);
+    expect(result.html).toContain('href="https://example.test/off"');
+    expect(result.html).toContain("News for Ada\u00a0");
+    expect(result.text).not.toContain("News for Ada");
+    await expect(
+      renderSource(source, {
+        ...options,
+        subject: "News\r\nBcc: x@example.test",
+      }),
+    ).rejects.toThrow(/subject/);
+  });
   it("keeps stored content unpersonalized and delivery links personalized", async () => {
     const json = JSON.stringify(content);
     expect(await renderEmailContent(json)).toBe(

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { defaultTheme } from "@usesend/email-editor/src/theme/tokens";
+import { newBlockId } from "@usesend/email-editor/src/document/ids";
 
 const {
   mockDb,
@@ -58,20 +60,6 @@ vi.mock("~/server/logger/log", () => ({
   },
 }));
 
-vi.mock("@usesend/email-editor/src/renderer", () => ({
-  EmailRenderer: class {
-    constructor(private content: { body: string }) {}
-
-    async render({
-      variableValues,
-    }: {
-      variableValues: Record<string, string>;
-    }) {
-      return `<p>${this.content.body} ${variableValues.name}</p>`;
-    }
-  },
-}));
-
 import {
   replaceVariables,
   sendBulkEmails,
@@ -84,13 +72,15 @@ const templates = [
     id: "tpl_team_1",
     teamId: 1,
     subject: "Hello {{name}}",
-    content: JSON.stringify({ body: "welcome" }),
+    content: null,
+    html: "<p>welcome {{name}}</p>",
   },
   {
     id: "tpl_team_1_other",
     teamId: 1,
     subject: "Bye {{name}}",
-    content: JSON.stringify({ body: "goodbye" }),
+    content: null,
+    html: "<p>goodbye {{name}}</p>",
   },
   {
     id: "tpl_team_2",
@@ -170,6 +160,56 @@ describe("email-service templates", () => {
   });
 
   describe("sendEmail", () => {
+    it("renders a suppressed classic template before writing its subject", async () => {
+      mockDb.template.findUnique.mockResolvedValueOnce({
+        subject: "Hello {{name}}",
+        content: JSON.stringify({
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "variable", attrs: { id: "name" } }],
+            },
+          ],
+        }),
+      });
+      mockCheckMultipleEmails.mockResolvedValue({ "a@example.com": true });
+      await sendEmail({
+        to: "a@example.com",
+        from: "hello@example.com",
+        teamId: 1,
+        templateId: "welcome",
+        variables: { name: "Ada" },
+      });
+      expect(mockDb.email.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          subject: "Hello Ada",
+          html: expect.stringContaining("Ada"),
+          latestStatus: "SUPPRESSED",
+        }),
+      });
+      expect(mockQueueEmail).not.toHaveBeenCalled();
+    });
+    it.each([null, "", "<p> </p>"])(
+      "rejects unusable template body %s even when suppressed",
+      async (html) => {
+        mockDb.template.findUnique.mockResolvedValueOnce({
+          subject: "Hi",
+          content: null,
+          html,
+        });
+        mockCheckMultipleEmails.mockResolvedValue({ "a@example.com": true });
+        await expect(
+          sendEmail({
+            to: "a@example.com",
+            from: "hello@example.com",
+            teamId: 1,
+            templateId: "empty",
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(mockDb.email.create).not.toHaveBeenCalled();
+      },
+    );
     it("renders a template owned by the sending team", async () => {
       await sendEmail({
         to: "user@example.com",
@@ -292,6 +332,106 @@ describe("email-service templates", () => {
   });
 
   describe("sendBulkEmails", () => {
+    it("rejects a missing v2 button destination before writing a prior valid template", async () => {
+      mockDb.template.findUnique.mockResolvedValueOnce({
+        subject: "Welcome",
+        content: JSON.stringify({
+          type: "doc",
+          schemaVersion: 2,
+          rendererVersion: 2,
+          sourceKind: "visual",
+          theme: { base: defaultTheme, overrides: {} },
+          content: [
+            {
+              type: "button",
+              attrs: { blockId: newBlockId(), text: "Open", url: "{{url}}" },
+            },
+          ],
+        }),
+      });
+      const common = {
+        from: "hello@example.com",
+        teamId: 1,
+        templateId: "action",
+      };
+      await expect(
+        sendBulkEmails([
+          {
+            ...common,
+            to: "a@example.com",
+            variables: { url: "https://example.test" },
+          },
+          { ...common, to: "b@example.com" },
+        ]),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(mockDb.email.create).not.toHaveBeenCalled();
+      expect(mockQueueBulk).not.toHaveBeenCalled();
+    });
+    it("derives full text for v2 templates while keeping explicit text", async () => {
+      mockDb.template.findUnique.mockResolvedValueOnce({
+        subject: "Welcome",
+        content: JSON.stringify({
+          type: "doc",
+          schemaVersion: 2,
+          rendererVersion: 2,
+          sourceKind: "visual",
+          theme: { base: defaultTheme, overrides: {} },
+          content: [
+            {
+              type: "paragraph",
+              attrs: { blockId: newBlockId() },
+              content: [{ type: "text", text: "Hi {{name,fallback=friend}}" }],
+            },
+          ],
+        }),
+      });
+      const common = {
+        from: "hello@example.com",
+        teamId: 1,
+        templateId: "action",
+      };
+      const result = await sendBulkEmails([
+        { ...common, to: "a@example.com", variables: { name: "Ada" } },
+        { ...common, to: "b@example.com", text: "Explicit" },
+      ]);
+      expect(result.map((e) => e.text)).toEqual(["Hi Ada", "Explicit"]);
+      expect(result[1]?.html).toContain("Hi friend");
+    });
+    it("prevalidates every expansion before writing a suppressed or queued row", async () => {
+      const input = {
+        teamId: 1,
+        from: "hello@example.com",
+        templateId: "tpl_team_1",
+      };
+      mockCheckMultipleEmails.mockResolvedValue({ "a@example.com": true });
+      await expect(
+        sendBulkEmails([
+          { ...input, to: "a@example.com", variables: { name: "Ada" } },
+          {
+            ...input,
+            to: "b@example.com",
+            variables: { name: "Bad\r\nheader" },
+          },
+        ]),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(mockDb.template.findUnique).toHaveBeenCalledTimes(1);
+      expect(mockDb.email.create).not.toHaveBeenCalled();
+      expect(mockQueueBulk).not.toHaveBeenCalled();
+    });
+    it("preserves input order across suppressions without reusing personalized values", async () => {
+      const input = {
+        teamId: 1,
+        from: "hello@example.com",
+        templateId: "tpl_team_1",
+      };
+      mockCheckMultipleEmails.mockResolvedValue({ "b@example.com": true });
+      const result = await sendBulkEmails([
+        { ...input, to: "a@example.com", variables: { name: "Ada" } },
+        { ...input, to: "b@example.com", variables: { name: "Bob" } },
+      ]);
+      expect(result.map((e) => e.subject)).toEqual(["Hello Ada", "Hello Bob"]);
+      expect(mockDb.template.findUnique).toHaveBeenCalledTimes(1);
+    });
     it("renders each email with its own team template", async () => {
       await sendBulkEmails([
         {
@@ -353,15 +493,17 @@ describe("email-service templates", () => {
       const restrictedKey = { id: 11, domainId: 5, domain: { name: "a.com" } };
       mockDb.apiKey.findUnique.mockResolvedValue(restrictedKey);
       mockCheckMultipleEmails.mockResolvedValue({ "b@example.com": true });
-      mockValidateApiKeyDomainAccess.mockImplementation(async (from: string) => {
-        if (!from.endsWith("@a.com")) {
-          throw new UnsendApiError({
-            code: "FORBIDDEN",
-            message: "API key does not have access to domain",
-          });
-        }
-        return { id: 5, region: "us-east-1" };
-      });
+      mockValidateApiKeyDomainAccess.mockImplementation(
+        async (from: string) => {
+          if (!from.endsWith("@a.com")) {
+            throw new UnsendApiError({
+              code: "FORBIDDEN",
+              message: "API key does not have access to domain",
+            });
+          }
+          return { id: 5, region: "us-east-1" };
+        },
+      );
 
       await expect(
         sendBulkEmails([

@@ -6,14 +6,15 @@ import {
 import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { sendEmail } from "~/server/service/email-service";
-import { emailSchema } from "../../schemas/email-schema";
+import { emailSchema } from "~/server/public-api/schemas/email-schema";
 import { IdempotencyService } from "~/server/service/idempotency-service";
 
 const route = createRoute({
   operationId: "sendEmail",
   summary: "Send an email",
   security: bearerSecurity,
-  description: "Send now or schedule a message. Provide subject or templateId and at least one of text or html, even with a template. Check delivery separately.",
+  description:
+    "Send now or schedule a message. Provide a templateId or a subject with text or html. Check delivery separately.",
   method: "post",
   path: "/v1/emails",
   request: {

@@ -1,92 +1,157 @@
-import { EmailRenderer } from "@usesend/email-editor/src/renderer";
-import { getCampaignUnsubscribeVariableValues } from "~/lib/constants/campaign";
 import {
-  createCaseInsensitiveVariableValues,
-  replaceContactVariables,
-} from "~/server/utils/contact-variable-replacement";
+  renderEmailDocument,
+  type ReadableSource,
+  type Context,
+} from "@usesend/email-editor/src/render";
+import { parseStoredSource } from "@usesend/email-editor/src/document/validate";
+import { remintBlockIds } from "@usesend/email-editor/src/document/ids";
+import { addCampaignPreview, toEmailText } from "~/server/utils/email-content";
+import { UnsendApiError } from "~/server/public-api/api-error";
 
-type EditorContent =
-  string | NonNullable<ConstructorParameters<typeof EmailRenderer>[0]>;
-type Variables = Record<string, string | null>;
+type EditorContent = string | Record<string, unknown>;
+type Variables = Record<string, string | null | undefined>;
+export type { ReadableSource };
 
-const unsubscribeTokens = [
-  "{{unsend_unsubscribe_url}}",
-  "{{usesend_unsubscribe_url}}",
-] as const;
-
-const unsubscribePatterns = unsubscribeTokens.map((placeholder) => {
-  const inner = placeholder.replace(/[{}]/g, "").trim();
-  return new RegExp(`\\{\\{\\s*${inner}\\s*\\}}`, "i");
-});
-
-export function campaignHasUnsubscribePlaceholder(
-  ...sources: Array<string | null | undefined>
-) {
-  return unsubscribePatterns.some((regex) =>
-    sources.some((source) => (source ? regex.test(source) : false)),
-  );
+// Keep the exact source for classic and recovery copies. Versioned blocks
+// belong to the new draft; the derived HTML contains no block IDs.
+export function duplicateEmailContent(content: string | null) {
+  if (!content) return content;
+  const parsed = parseStoredSource({ content });
+  return parsed.status === "ready" && parsed.source.sourceKind === "visual"
+    ? JSON.stringify(remintBlockIds(parsed.source))
+    : content;
 }
 
-export function replaceUnsubscribePlaceholders(html: string, url: string) {
-  return unsubscribePatterns.reduce((acc, regex) => {
-    return acc.replace(new RegExp(regex.source, "gi"), url);
-  }, html);
+export function readEmailSource(stored: {
+  content?: string | null;
+  html?: string | null;
+}): ReadableSource {
+  const parsed = parseStoredSource(stored);
+  if (parsed.status === "recovery") {
+    if (parsed.issues[0]?.code === "INVALID_JSON")
+      throw new SyntaxError("Invalid email JSON");
+    throw new Error("Invalid email content");
+  }
+  return parsed.source;
 }
 
-export function renderEmailContent(
-  content: EditorContent,
-  personalization?: {
-    variables: Record<string, string | null | undefined>;
-    unsubscribeUrl: string;
+export async function renderSource(
+  source: ReadableSource,
+  params: {
+    kind: Context["kind"];
+    purpose: Context["purpose"];
+    subject?: string;
+    previewText?: string | null;
+    variables?: Variables;
+    allowedKeys?: readonly string[];
+    actions?: Context["actions"];
+    explicitText?: string;
   },
 ) {
-  const renderer = new EmailRenderer(
-    typeof content === "string" ? JSON.parse(content) : content,
+  const entries = Object.entries(params.variables ?? {});
+  const result = await renderEmailDocument(
+    source,
+    {
+      kind: params.kind,
+      purpose: params.purpose,
+      subject: params.subject ?? "",
+      previewText: params.previewText ?? null,
+      values: new Map(entries.map(([k, v]) => [k, v ?? null])),
+      allowedKeys: params.allowedKeys ?? entries.map(([k]) => k),
+      actions: params.actions ?? {},
+      explicitText: params.explicitText,
+    },
+    { addPreview: addCampaignPreview, toText: toEmailText },
   );
-  if (!personalization) return renderer.render();
-
-  const { variables, unsubscribeUrl } = personalization;
-  return renderer.render({
-    shouldReplaceVariableValues: true,
-    variableValues: createCaseInsensitiveVariableValues({
-      ...variables,
-      ...getCampaignUnsubscribeVariableValues(unsubscribeUrl),
-    }),
-    linkValues: Object.fromEntries(
-      unsubscribeTokens.map((token) => [token, unsubscribeUrl]),
-    ),
-  });
+  if (!result.ok)
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "Invalid email content",
+    });
+  const strict = source.sourceKind === "visual" && source.rendererVersion === 2;
+  if (params.purpose === "delivery" || params.purpose === "preflight") {
+    const blocker = result.value.checks.errors.find(
+      (f) =>
+        strict ||
+        (source.sourceKind === "html" &&
+          (f.check === "links" || f.check === "images")) ||
+        [
+          "HEADER_INVALID",
+          "SUBJECT_REQUIRED",
+          "EMPTY_BODY",
+          "UNSUBSCRIBE_REQUIRED",
+        ].includes(f.code),
+    );
+    if (blocker)
+      throw new UnsendApiError({
+        code: "BAD_REQUEST",
+        message: blocker.message,
+      });
+  }
+  return result.value;
 }
 
-// Render draft input only. Never sign a link, enqueue an email or add tracking.
+type CampaignInput = {
+  content?: string | null;
+  html?: string | null;
+  subject?: string;
+  previewText?: string | null;
+  allowedKeys?: readonly string[];
+};
+
+export async function preflightCampaign(input: CampaignInput) {
+  const source = readEmailSource(input);
+  await renderSource(source, {
+    kind: "campaign",
+    purpose: "preflight",
+    subject: input.subject,
+    previewText: input.previewText,
+    allowedKeys: input.allowedKeys,
+  });
+  return source;
+}
+
+export async function prepareCampaignSource(input: CampaignInput) {
+  const source = await preflightCampaign(input);
+  if (source.sourceKind === "html") return source.html;
+  const { html } = await renderSource(source, {
+    kind: "campaign",
+    purpose: "cache",
+  });
+  return html;
+}
+
+function editorSource(content: EditorContent) {
+  return readEmailSource({
+    content: typeof content === "string" ? content : JSON.stringify(content),
+  });
+}
+export async function renderEmailContent(
+  content: EditorContent,
+  personalization?: { variables: Variables; unsubscribeUrl: string },
+) {
+  const result = await renderSource(editorSource(content), {
+    kind: "campaign",
+    purpose: personalization ? "delivery" : "cache",
+    subject: "Email",
+    variables: personalization?.variables,
+    actions: { unsubscribe: personalization?.unsubscribeUrl },
+  });
+  return result.html;
+}
+
+// Preview never signs links, adds tracking or enqueues a message.
 export async function renderEmailPreview(
   input: ({ content: EditorContent } | { html: string }) & {
     variables?: Variables;
   },
 ) {
-  const samples = Object.fromEntries(
-    Object.entries(input.variables ?? {}).map(([key, value]) => [
-      key.toLowerCase(),
-      value,
-    ]),
-  );
-  if ("content" in input) {
-    const html = await renderEmailContent(input.content, {
-      variables: samples,
-      unsubscribeUrl: "#",
-    });
-    return replaceUnsubscribePlaceholders(html, "#");
-  }
-
-  const values = { ...samples, ...getCampaignUnsubscribeVariableValues("#") };
-  return replaceContactVariables(
-    input.html,
-    {
-      email: samples.email ?? "",
-      firstName: samples.firstname ?? null,
-      lastName: samples.lastname ?? null,
-      properties: values,
-    },
-    Object.keys(values),
-  );
+  const source =
+    "content" in input ? editorSource(input.content) : readEmailSource(input);
+  const result = await renderSource(source, {
+    kind: "campaign",
+    purpose: "preview",
+    variables: input.variables,
+  });
+  return result.html;
 }
