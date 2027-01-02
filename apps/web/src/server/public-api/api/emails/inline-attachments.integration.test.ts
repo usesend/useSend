@@ -66,17 +66,6 @@ describe.skipIf(!integrationEnabled)(
         domainId: domain.id,
         teamId: team.id,
       });
-      const template = await db.template.create({
-        data: {
-          name: "Inline image template",
-          teamId: team.id,
-          subject: "Report",
-          content: JSON.stringify({
-            type: "doc",
-            content: [{ type: "image", attrs: { src: "cid:banner" } }],
-          }),
-        },
-      });
       await db.sesSetting.create({
         data: {
           region: domain.region,
@@ -103,6 +92,9 @@ describe.skipIf(!integrationEnabled)(
       const payload = {
         to: "reader@example.net",
         from: "sender@example.com",
+        subject: "Report",
+        html: inlineImageHtml,
+        text: inlineImageText,
         attachments: [imageWithInferredType, ordinaryPdf],
       };
       const single = await app.request("/api/v1/emails", {
@@ -111,12 +103,7 @@ describe.skipIf(!integrationEnabled)(
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          ...payload,
-          subject: template.subject,
-          html: inlineImageHtml,
-          text: inlineImageText,
-        }),
+        body: JSON.stringify(payload),
       });
       expect(single.status).toBe(200);
       const { emailId } = await single.json();
@@ -127,7 +114,7 @@ describe.skipIf(!integrationEnabled)(
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify([{ ...payload, templateId: template.id }]),
+        body: JSON.stringify([payload]),
       });
       expect(batch.status).toBe(200);
       const {
@@ -135,19 +122,13 @@ describe.skipIf(!integrationEnabled)(
       } = await batch.json();
       expect(batchId).not.toBe(emailId);
 
-      const storedHtml = new Map<string, string>();
       for (const id of [emailId, batchId]) {
         const stored = await db.email.findUniqueOrThrow({ where: { id } });
         expect(JSON.parse(stored.attachments!)).toEqual([
           { ...imageWithInferredType, contentType: inlineImage.contentType },
           ordinaryPdf,
         ]);
-        if (id === emailId) {
-          expect(stored.html).toBe(inlineImageHtml);
-        } else {
-          expect(stored.html).toContain('src="cid:banner"');
-        }
-        storedHtml.set(id, stored.html!);
+        expect(stored.html).toBe(inlineImageHtml);
         expect((await queue.getJob(id))?.data.emailId).toBe(id);
       }
 
@@ -174,9 +155,9 @@ describe.skipIf(!integrationEnabled)(
         const raw = Buffer.from(command.input.Content!.Raw!.Data!);
         const decoded = await simpleParser(raw, { skipImageLinks: true });
         const id = String(decoded.headers.get("x-usesend-email-id"));
-        expect(storedHtml.has(id)).toBe(true);
-        expect(decoded.html).toBe(storedHtml.get(id));
-        if (id === emailId) expect(decoded.text).toBe(inlineImageText);
+        expect([emailId, batchId]).toContain(id);
+        expect(decoded.html).toBe(inlineImageHtml);
+        expect(decoded.text).toBe(inlineImageText);
         expect(decoded.attachments).toMatchObject([
           { contentId: "<banner>", contentDisposition: "inline" },
           { filename: ordinaryPdf.filename, contentDisposition: "attachment" },

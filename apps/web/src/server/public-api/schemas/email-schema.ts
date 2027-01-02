@@ -131,9 +131,9 @@ export const emailSchema = z
   })
   .refine(
     (data) => !!data.subject || !!data.templateId,
-    "Either subject or templateId must be provided.",
+    "Either subject or templateId must be provided."
   )
   .refine(
-    (data) => !!data.text || !!data.html || !!data.templateId,
-    "Either text or html content must be provided when no templateId is supplied.",
+    (data) => !!data.text || !!data.html,
+    "Either text or html content must be provided."
   );
