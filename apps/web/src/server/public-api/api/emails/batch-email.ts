@@ -7,7 +7,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { PublicAPIApp } from "~/server/public-api/hono";
 import { sendBulkEmails } from "~/server/service/email-service";
 import { EmailContent } from "~/types";
-import { emailSchema } from "../../schemas/email-schema";
+import { emailSchema } from "~/server/public-api/schemas/email-schema";
 import { IdempotencyService } from "~/server/service/idempotency-service";
 
 // Define the schema for a single email within the bulk request
@@ -18,7 +18,8 @@ const route = createRoute({
   operationId: "sendBatchEmails",
   summary: "Send a batch of emails",
   security: bearerSecurity,
-  description: "Submit 1–100 messages together. Each needs subject or templateId and at least one of text or html. Use one idempotency key for the entire batch.",
+  description:
+    "Submit 1–100 messages together. Each needs a templateId or a subject with text or html. Use one idempotency key for the entire batch.",
   method: "post",
   path: "/v1/emails/batch",
   request: {
@@ -45,7 +46,7 @@ Entries expire after 24 hours. Use a unique key per logical send (for example, a
       content: {
         "application/json": {
           // Use the imported schema in an array
-          schema: z.array(emailSchema).max(100, {
+          schema: z.array(emailSchema).min(1).max(100, {
             message:
               "Cannot send more than 100 emails in a single bulk request",
           }),

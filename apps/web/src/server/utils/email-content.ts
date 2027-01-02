@@ -1,4 +1,12 @@
 import { Parser } from "htmlparser2";
+import { compile } from "html-to-text";
+
+export const toEmailText = compile({
+  selectors: [
+    { selector: "div[data-usesend-preview]", format: "skip" },
+    { selector: "img", format: "skip" },
+  ],
+});
 
 export function escapeHtml(input: string) {
   return input

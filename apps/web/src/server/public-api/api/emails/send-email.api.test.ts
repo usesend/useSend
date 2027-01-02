@@ -52,7 +52,7 @@ vi.mock("~/server/service/domain-service", () => ({
 
 vi.mock("~/server/service/suppression-service", () => ({
   SuppressionService: {
-    checkMultipleEmails: vi.fn().mockResolvedValue({}),
+    checkMultipleEmails: async () => ({}),
   },
 }));
 
@@ -102,6 +102,36 @@ describe("POST /v1/emails", () => {
     });
   });
 
+  it("accepts only a template ID and addresses", async () => {
+    mockDb.template.findUnique.mockResolvedValue({
+      subject: "Hello",
+      html: "<p>Welcome</p>",
+      content: null,
+    });
+    mockDb.email.create.mockResolvedValue({ id: "mail" });
+    const app = getApp();
+    sendEmail(app);
+    const response = await app.request("http://localhost/api/v1/emails", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer test-key",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        to: "user@example.com",
+        from: "hello@example.com",
+        templateId: "welcome",
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ emailId: "mail" });
+    expect(mockDb.email.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        subject: "Hello",
+        html: "<p>Welcome</p>",
+      }),
+    });
+  });
   it("returns 404 for a template outside the caller's team", async () => {
     mockDb.template.findUnique.mockResolvedValue(null);
 

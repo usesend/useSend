@@ -1,13 +1,14 @@
 import { Contact } from "@prisma/client";
+import {
+  contactKey,
+  replaceTokens,
+} from "@usesend/email-editor/src/document/variables";
 import { getContactPropertyValue } from "~/lib/contact-properties";
 
 type ContactValues = Pick<
   Contact,
   "email" | "firstName" | "lastName" | "properties"
 >;
-
-const CONTACT_VARIABLE_REGEX =
-  /\{\{\s*(?:contact\.)?([a-zA-Z0-9_]+)(?:\s*,\s*fallback=([^}]+))?\s*\}\}/gi;
 
 export const BUILT_IN_CONTACT_VARIABLES = [
   "email",
@@ -57,70 +58,30 @@ export function getContactReplacementValue({
   );
 }
 
-export function createCaseInsensitiveVariableValues(
-  values: Record<string, string | null | undefined>,
-) {
-  const normalizedValues = Object.entries(values).reduce(
-    (acc, [key, value]) => {
-      if (value !== undefined) {
-        acc[key] = value;
-        acc[key.toLowerCase()] = value;
-      }
-
-      return acc;
-    },
-    {} as Record<string, string | null>,
-  );
-
-  // eslint-disable-next-line no-undef
-  return new Proxy(normalizedValues, {
-    get(target, prop, receiver) {
-      if (typeof prop === "string") {
-        const exact = Reflect.get(target, prop, receiver);
-        if (exact !== undefined) {
-          return exact;
-        }
-
-        return Reflect.get(target, prop.toLowerCase(), receiver);
-      }
-
-      return Reflect.get(target, prop, receiver);
-    },
-  }) as Record<string, string | null>;
-}
-
 export function replaceContactVariables(
   value: string,
   contact: ContactValues,
   allowedVariables: string[],
 ) {
-  return value.replace(
-    CONTACT_VARIABLE_REGEX,
-    (match: string, key: string, fallback?: string) => {
-      const normalizedKey = key.toLowerCase();
-      const isBuiltIn = BUILT_IN_CONTACT_VARIABLES.some(
-        (variable) => variable.toLowerCase() === normalizedKey,
-      );
-      const isAllowedRegistryVariable = allowedVariables.some(
-        (variable) => variable.toLowerCase() === normalizedKey,
-      );
-
-      if (!isBuiltIn && !isAllowedRegistryVariable) {
-        return match;
-      }
-
-      const contactValue = getContactReplacementValue({
-        contact,
-        key,
-        allowedVariables,
-      });
-
-      if (contactValue && contactValue.length > 0) {
-        return contactValue;
-      }
-
-      // The regex lets whitespace before `}}` fall into the fallback capture
-      return fallback?.trim() ?? "";
-    },
+  const allowed = new Set(
+    [...BUILT_IN_CONTACT_VARIABLES, ...allowedVariables].map(contactKey),
   );
+  return replaceTokens(value, ({ raw: match, key: input, fallback }) => {
+    const key = contactKey(input);
+    if (!allowed.has(key)) {
+      return match;
+    }
+
+    const contactValue = getContactReplacementValue({
+      contact,
+      key,
+      allowedVariables,
+    });
+
+    if (contactValue && contactValue.length > 0) {
+      return contactValue;
+    }
+
+    return fallback ?? "";
+  });
 }

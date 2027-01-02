@@ -36,18 +36,23 @@ export function parseFromAddress(from: string): ParsedFromAddress | undefined {
  * Nodemailer does when it sends (one entry can hold "a@x.com, b@x.com"; a
  * quoted display name with a comma is still one mailbox; groups are expanded).
  */
-export function countMailboxes(
+export function parseMailboxes(
   entries: Array<string | null | undefined>,
-): number {
-  let count = 0;
+): string[] {
+  const addresses: string[] = [];
   for (const entry of entries) {
     if (!entry) continue;
     for (const parsed of addressparser(entry)) {
       const group = (parsed as { group?: Array<{ address?: string }> }).group;
-      if (Array.isArray(group))
-        count += group.filter((member) => member.address).length;
-      else if (parsed.address) count += 1;
+      if (Array.isArray(group)) {
+        for (const member of group)
+          if (member.address) addresses.push(member.address);
+      } else if (parsed.address) addresses.push(parsed.address);
     }
   }
-  return count;
+  return addresses;
+}
+
+export function countMailboxes(entries: Array<string | null | undefined>) {
+  return parseMailboxes(entries).length;
 }

@@ -1,29 +1,23 @@
 import { createHash } from "crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const {
-  mockDb,
-  mockSendEmail,
-  mockRendererRender,
-  mockLogger,
-  mockValidateDomainFromEmail,
-} = vi.hoisted(() => ({
-  mockDb: {
-    contact: {
-      findUnique: vi.fn(),
-      update: vi.fn(),
+const { mockDb, mockSendEmail, mockLogger, mockValidateDomainFromEmail } =
+  vi.hoisted(() => ({
+    mockDb: {
+      contact: {
+        findUnique: vi.fn(),
+        update: vi.fn(),
+      },
+      domain: {
+        findFirst: vi.fn(),
+      },
     },
-    domain: {
-      findFirst: vi.fn(),
+    mockSendEmail: vi.fn(),
+    mockLogger: {
+      error: vi.fn(),
     },
-  },
-  mockSendEmail: vi.fn(),
-  mockRendererRender: vi.fn(),
-  mockLogger: {
-    error: vi.fn(),
-  },
-  mockValidateDomainFromEmail: vi.fn(),
-}));
+    mockValidateDomainFromEmail: vi.fn(),
+  }));
 
 vi.mock("~/server/db", () => ({
   db: mockDb,
@@ -39,12 +33,6 @@ vi.mock("~/server/logger/log", () => ({
 
 vi.mock("~/server/service/domain-service", () => ({
   validateDomainFromEmail: mockValidateDomainFromEmail,
-}));
-
-vi.mock("@usesend/email-editor/src/renderer", () => ({
-  EmailRenderer: vi.fn().mockImplementation(() => ({
-    render: mockRendererRender,
-  })),
 }));
 
 import {
@@ -69,7 +57,6 @@ describe("double-opt-in-service", () => {
     mockDb.contact.update.mockReset();
     mockDb.domain.findFirst.mockReset();
     mockSendEmail.mockReset();
-    mockRendererRender.mockReset();
     mockLogger.error.mockReset();
     mockValidateDomainFromEmail.mockReset();
     mockValidateDomainFromEmail.mockResolvedValue({
@@ -172,13 +159,10 @@ describe("double-opt-in-service", () => {
         doubleOptInEnabled: true,
         doubleOptInFrom: null,
         doubleOptInSubject: "Confirm {{firstName}}",
-        doubleOptInContent: JSON.stringify({ type: "doc", content: [] }),
+        doubleOptInContent: null,
       },
     });
     mockDb.domain.findFirst.mockResolvedValue({ name: "example.com" });
-    mockRendererRender.mockResolvedValue(
-      '<p>Click <a href="{{doubleOptInUrl}}">confirm</a></p>',
-    );
 
     await sendDoubleOptInConfirmationEmail({
       contactId: "contact_1",
@@ -191,9 +175,43 @@ describe("double-opt-in-service", () => {
     expect(sendArgs.subject).toBe("Confirm Alice");
     expect(sendArgs.html).toContain("contactId=contact_1");
     expect(sendArgs.html).not.toContain("{{doubleOptInUrl}}");
+    expect(sendArgs.html).toContain("Thank you for signing up");
+    expect(mockDb.contact.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          id: "contact_1",
+          contactBookId: "book_1",
+          contactBook: { teamId: 7 },
+        },
+      }),
+    );
     expect(sendArgs.teamId).toBe(7);
   });
 
+  it("never silently substitutes the classic fallback for broken v2 content", async () => {
+    mockDb.contact.findUnique.mockResolvedValue({
+      id: "contact_1",
+      email: "alice@example.com",
+      contactBookId: "book_1",
+      contactBook: {
+        doubleOptInEnabled: true,
+        doubleOptInFrom: "hi@example.com",
+        doubleOptInContent: JSON.stringify({
+          schemaVersion: 2,
+          type: "doc",
+          content: [{ type: "unknown" }],
+        }),
+      },
+    });
+    await expect(
+      sendDoubleOptInConfirmationEmail({
+        contactId: "contact_1",
+        contactBookId: "book_1",
+        teamId: 7,
+      }),
+    ).rejects.toThrow("Invalid double opt-in content");
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
   it("falls back to plain HTML when template rendering fails", async () => {
     mockDb.contact.findUnique.mockResolvedValue({
       id: "contact_1",
@@ -211,7 +229,6 @@ describe("double-opt-in-service", () => {
       },
     });
     mockDb.domain.findFirst.mockResolvedValue({ name: "example.com" });
-    mockRendererRender.mockRejectedValue(new Error("render failed"));
 
     await sendDoubleOptInConfirmationEmail({
       contactId: "contact_1",
@@ -242,7 +259,6 @@ describe("double-opt-in-service", () => {
       },
     });
     mockDb.domain.findFirst.mockResolvedValue({ name: "example.com" });
-    mockRendererRender.mockResolvedValue("<p>Test</p>");
 
     await sendDoubleOptInConfirmationEmail({
       contactId: "contact_1",
@@ -270,7 +286,6 @@ describe("double-opt-in-service", () => {
         doubleOptInContent: JSON.stringify({ type: "doc", content: [] }),
       },
     });
-    mockRendererRender.mockResolvedValue("<p>Test</p>");
 
     await sendDoubleOptInConfirmationEmail({
       contactId: "contact_1",

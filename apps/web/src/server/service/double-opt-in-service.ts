@@ -1,6 +1,8 @@
 import { DomainStatus } from "@prisma/client";
 import { createHash, timingSafeEqual } from "crypto";
-import { EmailRenderer } from "@usesend/email-editor/src/renderer";
+import { renderSource } from "~/server/service/email-render-service";
+import { parseStoredSource } from "@usesend/email-editor/src/document/validate";
+import { bindings } from "@usesend/email-editor/src/document/variables";
 import { env } from "~/env";
 import {
   DEFAULT_DOUBLE_OPT_IN_CONTENT,
@@ -20,21 +22,6 @@ function createDoubleOptInHash(contactId: string, expiresAt: number) {
   return createHash("sha256")
     .update(`${contactId}-${expiresAt}-${env.NEXTAUTH_SECRET}`)
     .digest("hex");
-}
-
-function replaceTemplateTokens(
-  value: string,
-  variables: Record<string, string | undefined>,
-) {
-  return Object.entries(variables).reduce((acc, [key, replacement]) => {
-    if (replacement === undefined) {
-      return acc;
-    }
-
-    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const tokenRegex = new RegExp(`\\{\\{\\s*${escapedKey}\\s*\\}\\}`, "gi");
-    return acc.replace(tokenRegex, () => replacement);
-  }, value);
 }
 
 function createDoubleOptInConfirmationUrl(contactId: string) {
@@ -83,7 +70,7 @@ export async function sendDoubleOptInConfirmationEmail({
   teamId: number;
 }) {
   const contact = await db.contact.findUnique({
-    where: { id: contactId },
+    where: { id: contactId, contactBookId, contactBook: { teamId } },
     select: {
       id: true,
       email: true,
@@ -141,33 +128,50 @@ export async function sendDoubleOptInConfirmationEmail({
     contact.contactBook.doubleOptInContent ?? DEFAULT_DOUBLE_OPT_IN_CONTENT;
 
   let html: string;
+  let subject =
+    contact.contactBook.doubleOptInSubject?.trim() ||
+    DEFAULT_DOUBLE_OPT_IN_SUBJECT;
 
+  const parsed = parseStoredSource({ content });
   try {
-    const renderer = new EmailRenderer(JSON.parse(content));
-    html = await renderer.render({
-      shouldReplaceVariableValues: true,
-      variableValues,
-      linkValues: {
-        "{{doubleOptInUrl}}": confirmationUrl,
-        doubleOptInUrl: confirmationUrl,
-      },
-    });
+    if (parsed.status === "recovery")
+      throw new Error("Invalid confirmation content");
+    ({ html, subject } = await renderSource(parsed.source, {
+      kind: "doubleOptIn",
+      purpose: "delivery",
+      subject,
+      variables: variableValues,
+      actions: { confirm: confirmationUrl },
+    }));
   } catch (error) {
+    if (
+      parsed.status === "recovery"
+        ? parsed.versioned || parsed.issues[0]?.code === "LIMIT_EXCEEDED"
+        : parsed.status === "ready" && parsed.source.sourceKind === "visual"
+    )
+      throw new Error("Invalid double opt-in content");
     logger.error(
       {
-        error,
+        errorName: error instanceof Error ? error.name : "UnknownError",
         contactBookId,
       },
       "[DoubleOptInService]: Failed to render custom template, using fallback HTML",
     );
 
     html = `<p>Please confirm your subscription by clicking <a href="${confirmationUrl}">this link</a>.</p>`;
+    subject = bindings(
+      {
+        kind: "doubleOptIn",
+        purpose: "delivery",
+        subject,
+        previewText: null,
+        actions: { confirm: confirmationUrl },
+        values: new Map(Object.entries(variableValues)),
+        allowedKeys: [],
+      },
+      true,
+    ).replace(subject);
   }
-
-  const subject = replaceTemplateTokens(
-    contact.contactBook.doubleOptInSubject ?? DEFAULT_DOUBLE_OPT_IN_SUBJECT,
-    variableValues,
-  );
 
   await validateDomainFromEmail(from, teamId);
 
@@ -175,7 +179,7 @@ export async function sendDoubleOptInConfirmationEmail({
     to: contact.email,
     from,
     subject,
-    html: replaceTemplateTokens(html, { doubleOptInUrl: confirmationUrl }),
+    html,
     teamId,
   });
 }

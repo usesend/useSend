@@ -6,11 +6,14 @@ import {
   validateDomainFromEmail,
   validateApiKeyDomainAccess,
 } from "./domain-service";
-import { EmailRenderer } from "@usesend/email-editor/src/renderer";
+import {
+  readEmailSource,
+  renderSource,
+  type ReadableSource,
+} from "~/server/service/email-render-service";
+import { bindings } from "@usesend/email-editor/src/document/variables";
 import { logger } from "../logger/log";
 import { SuppressionService } from "./suppression-service";
-import { sanitizeCustomHeaders } from "~/server/utils/email-headers";
-import { Prisma } from "@prisma/client";
 
 async function checkIfValidEmail(emailId: string) {
   const email = await db.email.findUnique({
@@ -40,19 +43,27 @@ async function checkIfValidEmail(emailId: string) {
 
 export const replaceVariables = (
   text: string,
-  variables: Record<string, string>
+  variables: Record<string, string>,
 ) => {
-  return Object.keys(variables).reduce((accum, key) => {
-    // Plain string split/join so keys and values are always treated literally
-    return accum.split(`{{${key}}}`).join(variables[key] ?? "");
-  }, text);
+  return bindings(
+    {
+      kind: "template",
+      purpose: "delivery",
+      subject: text,
+      previewText: null,
+      values: new Map(Object.entries(variables)),
+      allowedKeys: [],
+      actions: {},
+    },
+    true,
+  ).replace(text);
 };
 
-type LoadedTemplate = { subject: string; renderer: EmailRenderer };
+type LoadedTemplate = { subject: string; source: ReadableSource };
 
 async function loadTeamTemplate(
   templateId: string,
-  teamId: number
+  teamId: number,
 ): Promise<LoadedTemplate> {
   const template = await db.template.findUnique({
     where: { id: templateId, teamId },
@@ -65,43 +76,44 @@ async function loadTeamTemplate(
     });
   }
 
-  let content;
   try {
-    content = JSON.parse(template.content || "{}");
+    return {
+      subject: template.subject ?? "",
+      source: readEmailSource(template),
+    };
   } catch {
-    // The API logs unhandled errors, and JSON.parse can quote template content.
-    throw new SyntaxError("Invalid template content JSON");
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "Invalid template content JSON",
+    });
   }
-
-  return {
-    subject: template.subject || "",
-    renderer: new EmailRenderer(content),
-  };
 }
 
-async function renderTemplate(
-  template: LoadedTemplate,
-  variables: Record<string, string> = {}
-) {
-  // {{}} for link replacements
-  const modifiedVariables = {
-    ...variables,
-    ...Object.keys(variables).reduce(
-      (acc, key) => {
-        acc[`{{${key}}}`] = variables[key] || "";
-        return acc;
-      },
-      {} as Record<string, string>
-    ),
-  };
-
-  return {
-    subject: replaceVariables(template.subject, variables),
-    html: await template.renderer.render({
-      shouldReplaceVariableValues: true,
-      variableValues: modifiedVariables,
-    }),
-  };
+async function resolveBody(input: EmailContent, template?: LoadedTemplate) {
+  if (template) {
+    const { subject, html, text } = await renderSource(template.source, {
+      kind: "template",
+      purpose: "delivery",
+      subject: template.subject || input.subject,
+      variables: input.variables,
+      explicitText: input.text,
+    });
+    const visual =
+      template.source.sourceKind === "visual" &&
+      template.source.rendererVersion === 2;
+    return { subject, html, text: visual ? text : input.text };
+  }
+  if (!input.text && !input.html)
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "Either text or html is required",
+    });
+  if (!input.subject?.trim() || /[\r\n\0]/.test(input.subject))
+    throw new UnsendApiError({
+      code: "BAD_REQUEST",
+      message: "Invalid subject",
+    });
+  return { subject: input.subject, html: input.html, text: input.text };
 }
 
 /**
@@ -117,16 +129,12 @@ export async function sendEmail(
      * self-hosted sends under a team, so the team can't read them back.
      */
     storeBody?: boolean;
-  }
+  },
 ) {
   const {
     to,
     from,
-    subject: subjectFromApiCall,
     templateId,
-    variables,
-    text,
-    html: htmlFromApiCall,
     teamId,
     attachments,
     replyTo,
@@ -138,8 +146,6 @@ export async function sendEmail(
     headers,
     storeBody = true,
   } = emailContent;
-  let subject = subjectFromApiCall;
-  let html = htmlFromApiCall;
 
   let domain: Awaited<ReturnType<typeof validateDomainFromEmail>>;
 
@@ -166,6 +172,7 @@ export async function sendEmail(
   const template = templateId
     ? await loadTeamTemplate(templateId, teamId)
     : undefined;
+  const { subject, html, text } = await resolveBody(emailContent, template);
 
   // Check for suppressed emails before sending
   const toEmails = Array.isArray(to) ? to : [to];
@@ -179,18 +186,18 @@ export async function sendEmail(
 
   const suppressionResults = await SuppressionService.checkMultipleEmails(
     allEmailsToCheck,
-    teamId
+    teamId,
   );
 
   // Filter each field separately
   const filteredToEmails = toEmails.filter(
-    (email) => !suppressionResults[email]
+    (email) => !suppressionResults[email],
   );
   const filteredCcEmails = ccEmails.filter(
-    (email) => !suppressionResults[email]
+    (email) => !suppressionResults[email],
   );
   const filteredBccEmails = bccEmails.filter(
-    (email) => !suppressionResults[email]
+    (email) => !suppressionResults[email],
   );
 
   // Only block the email if all TO recipients are suppressed
@@ -200,7 +207,7 @@ export async function sendEmail(
         toCount: toEmails.length,
         teamId,
       },
-      "All TO recipients are suppressed. No emails to send."
+      "All TO recipients are suppressed. No emails to send.",
     );
 
     const email = await db.email.create({
@@ -242,7 +249,7 @@ export async function sendEmail(
         suppressedCcCount: ccEmails.length - filteredCcEmails.length,
         teamId,
       },
-      "Some CC recipients were suppressed and filtered out."
+      "Some CC recipients were suppressed and filtered out.",
     );
   }
 
@@ -253,12 +260,8 @@ export async function sendEmail(
         suppressedBccCount: bccEmails.length - filteredBccEmails.length,
         teamId,
       },
-      "Some BCC recipients were suppressed and filtered out."
+      "Some BCC recipients were suppressed and filtered out.",
     );
-  }
-
-  if (template) {
-    ({ subject, html } = await renderTemplate(template, variables));
   }
 
   if (inReplyToId) {
@@ -275,13 +278,6 @@ export async function sendEmail(
         message: '"inReplyTo" is invalid',
       });
     }
-  }
-
-  if (!text && !html) {
-    throw new UnsendApiError({
-      code: "BAD_REQUEST",
-      message: "Either text or html is required",
-    });
   }
 
   const scheduledAtDate = scheduledAt ? new Date(scheduledAt) : undefined;
@@ -322,7 +318,7 @@ export async function sendEmail(
       true,
       undefined,
       delay,
-      storeBody ? undefined : { text, html }
+      storeBody ? undefined : { text, html },
     );
   } catch (error: any) {
     await db.emailEvent.create({
@@ -351,7 +347,7 @@ export async function updateEmail(
     scheduledAt,
   }: {
     scheduledAt?: string;
-  }
+  },
 ) {
   const { email, domain } = await checkIfValidEmail(emailId);
 
@@ -415,7 +411,7 @@ export async function sendBulkEmails(
       teamId: number;
       apiKeyId?: number;
     }
-  >
+  >,
 ) {
   if (emailContents.length === 0) {
     throw new UnsendApiError({
@@ -478,9 +474,30 @@ export async function sendBulkEmails(
     }
   }
 
+  // Complete every render and sender check before even a suppressed insert.
+  const prepared = [];
+  const domains = new Map<
+    string,
+    Awaited<ReturnType<typeof validateDomainFromEmail>>
+  >();
+  for (const input of emailContents) {
+    const { teamId, templateId, from } = input;
+    const template = templateId
+      ? templateCache.get(templateCacheKey(teamId, templateId))
+      : undefined;
+    const body = await resolveBody(input, template);
+    const key = `${teamId}:${from}`;
+    let domain = domains.get(key);
+    if (!domain) {
+      domain = await validateDomainFromEmail(from, teamId);
+      domains.set(key, domain);
+    }
+    prepared.push({ ...input, ...body, domain });
+  }
+
   // Filter out suppressed emails
   const emailChecks = await Promise.all(
-    emailContents.map(async (content, index) => {
+    prepared.map(async (content, index) => {
       const toEmails = Array.isArray(content.to) ? content.to : [content.to];
       const ccEmails = content.cc
         ? Array.isArray(content.cc)
@@ -500,18 +517,18 @@ export async function sendBulkEmails(
 
       const suppressionResults = await SuppressionService.checkMultipleEmails(
         allEmailsToCheck,
-        content.teamId
+        content.teamId,
       );
 
       // Filter each field separately
       const filteredToEmails = toEmails.filter(
-        (email) => !suppressionResults[email]
+        (email) => !suppressionResults[email],
       );
       const filteredCcEmails = ccEmails.filter(
-        (email) => !suppressionResults[email]
+        (email) => !suppressionResults[email],
       );
       const filteredBccEmails = bccEmails.filter(
-        (email) => !suppressionResults[email]
+        (email) => !suppressionResults[email],
       );
 
       // Only consider it suppressed if all TO recipients are suppressed
@@ -527,7 +544,7 @@ export async function sendBulkEmails(
         },
         suppressed: hasSuppressedToEmails,
       };
-    })
+    }),
   );
 
   const validEmails = emailChecks.filter((check) => !check.suppressed);
@@ -540,49 +557,29 @@ export async function sendBulkEmails(
         suppressedCount: suppressedEmailsInfo.length,
         totalCount: emailContents.length,
       },
-      "Filtered suppressed emails from bulk send"
+      "Filtered suppressed emails from bulk send",
     );
   }
-
-  // Update emailContents to only include valid emails
-  const filteredEmailContents = validEmails.map((check) => check.content);
 
   // Create suppressed email records
   const suppressedEmails = [];
   for (const suppressedInfo of suppressedEmailsInfo) {
-    const originalContent = emailContents[suppressedInfo.originalIndex];
+    const originalContent = prepared[suppressedInfo.originalIndex];
     if (!originalContent) continue;
 
     const {
-      to,
       from,
-      subject: subjectFromApiCall,
-      templateId,
-      variables,
+      subject,
+      domain,
       text,
-      html: htmlFromApiCall,
+      html,
       teamId,
       attachments,
       replyTo,
-      cc,
-      bcc,
       scheduledAt,
       apiKeyId,
       inReplyToId,
     } = originalContent;
-
-    let subject = subjectFromApiCall;
-    let html = htmlFromApiCall;
-
-    // Validate domain for suppressed email too
-    const domain = await validateDomainFromEmail(from, teamId);
-
-    // Process template if specified
-    const template =
-      templateId && templateCache.get(templateCacheKey(teamId, templateId));
-    if (template) {
-      ({ subject, html } = await renderTemplate(template, variables));
-    }
 
     const originalToEmails = Array.isArray(originalContent.to)
       ? originalContent.to
@@ -642,129 +639,83 @@ export async function sendBulkEmails(
     });
   }
 
-  if (filteredEmailContents.length === 0) {
+  if (validEmails.length === 0) {
     // Return only suppressed emails if no valid emails to send
     return suppressedEmails.map((item) => item.email);
-  }
-
-  // Group emails by domain to minimize domain validations
-  const emailsByDomain = new Map<
-    string,
-    {
-      domain: Awaited<ReturnType<typeof validateDomainFromEmail>>;
-      emails: typeof filteredEmailContents;
-    }
-  >();
-
-  // First pass: validate domains and group emails
-  for (const content of filteredEmailContents) {
-    const { from } = content;
-    if (!emailsByDomain.has(from)) {
-      const domain = await validateDomainFromEmail(from, content.teamId);
-      emailsByDomain.set(from, { domain, emails: [] });
-    }
-    emailsByDomain.get(from)?.emails.push(content);
   }
 
   const createdEmails = [];
   const queueJobs = [];
 
-  // Process each domain group
-  for (const { domain, emails } of emailsByDomain.values()) {
-    // Process emails in each domain group
-    for (const content of emails) {
-      const {
-        to,
-        from,
-        subject: subjectFromApiCall,
-        templateId,
-        variables,
-        text,
-        html: htmlFromApiCall,
-        teamId,
-        attachments,
-        replyTo,
-        cc,
-        bcc,
-        scheduledAt,
-        apiKeyId,
-        headers,
-      } = content;
+  for (const { content, originalIndex } of validEmails) {
+    const {
+      to,
+      from,
+      subject,
+      domain,
+      text,
+      html,
+      teamId,
+      attachments,
+      replyTo,
+      cc,
+      bcc,
+      scheduledAt,
+      apiKeyId,
+      headers,
+    } = content;
 
-      // Find the original index for this email
-      const originalIndex =
-        validEmails.find((check) => check.content === content)?.originalIndex ??
-        -1;
+    const scheduledAtDate = scheduledAt ? new Date(scheduledAt) : undefined;
+    const delay = scheduledAtDate
+      ? Math.max(0, scheduledAtDate.getTime() - Date.now())
+      : undefined;
 
-      let subject = subjectFromApiCall;
-      let html = htmlFromApiCall;
-
-      // Process template if specified
-      const template =
-        templateId && templateCache.get(templateCacheKey(teamId, templateId));
-      if (template) {
-        ({ subject, html } = await renderTemplate(template, variables));
-      }
-
-      if (!text && !html) {
-        throw new UnsendApiError({
-          code: "BAD_REQUEST",
-          message: `Either text or html is required for email to ${to}`,
-        });
-      }
-
-      const scheduledAtDate = scheduledAt ? new Date(scheduledAt) : undefined;
-      const delay = scheduledAtDate
-        ? Math.max(0, scheduledAtDate.getTime() - Date.now())
-        : undefined;
-
-      try {
-        const email = await db.email.create({
-          data: {
-            to: Array.isArray(to) ? to : [to],
-            from,
-            subject: subject as string,
-            replyTo: replyTo
-              ? Array.isArray(replyTo)
-                ? replyTo
-                : [replyTo]
-              : undefined,
-            cc: cc && cc.length > 0 ? cc : undefined,
-            bcc: bcc && bcc.length > 0 ? bcc : undefined,
-            text,
-            html,
-            teamId,
-            domainId: domain.id,
-            attachments: attachments ? JSON.stringify(attachments) : undefined,
-            scheduledAt: scheduledAtDate,
-            latestStatus: scheduledAtDate ? "SCHEDULED" : "QUEUED",
-            apiId: apiKeyId,
-            headers: headers ? JSON.stringify(headers) : undefined,
-          },
-        });
-
-        createdEmails.push({ email, originalIndex });
-
-        // Prepare queue job
-        queueJobs.push({
-          emailId: email.id,
+    try {
+      const email = await db.email.create({
+        data: {
+          to: Array.isArray(to) ? to : [to],
+          from,
+          subject: subject as string,
+          replyTo: replyTo
+            ? Array.isArray(replyTo)
+              ? replyTo
+              : [replyTo]
+            : undefined,
+          cc: cc && cc.length > 0 ? cc : undefined,
+          bcc: bcc && bcc.length > 0 ? bcc : undefined,
+          text,
+          html,
           teamId,
-          region: domain.region,
-          transactional: true, // Bulk emails are still transactional
-          delay,
-          timestamp: Date.now(),
-        });
-      } catch (error) {
-        logger.error(
-          {
-            teamId,
-            originalIndex,
-            errorName: error instanceof Error ? error.name : "UnknownError",
-          },
-          `Failed to create email record for recipient`
-        );
-        // Continue processing other emails
-      }
+          domainId: domain.id,
+          attachments: attachments ? JSON.stringify(attachments) : undefined,
+          scheduledAt: scheduledAtDate,
+          latestStatus: scheduledAtDate ? "SCHEDULED" : "QUEUED",
+          apiId: apiKeyId,
+          headers: headers ? JSON.stringify(headers) : undefined,
+        },
+      });
+
+      createdEmails.push({ email, originalIndex });
+
+      // Prepare queue job
+      queueJobs.push({
+        emailId: email.id,
+        teamId,
+        region: domain.region,
+        transactional: true, // Bulk emails are still transactional
+        delay,
+        timestamp: Date.now(),
+      });
+    } catch (error) {
+      logger.error(
+        {
+          teamId,
+          originalIndex,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        },
+        `Failed to create email record for recipient`,
+      );
+      // Continue processing other emails
     }
   }
 
@@ -796,7 +747,7 @@ export async function sendBulkEmails(
           where: { id: email.email.id },
           data: { latestStatus: "FAILED" },
         });
-      })
+      }),
     );
     throw error;
   }

@@ -1,6 +1,8 @@
 import {
-  campaignHasUnsubscribePlaceholder,
-  renderEmailContent,
+  prepareCampaignSource,
+  readEmailSource,
+  renderSource,
+  type ReadableSource,
   replaceUnsubscribePlaceholders,
 } from "~/server/service/email-render-service";
 import { db } from "../db";
@@ -66,10 +68,11 @@ function sanitizeAddressList(addresses?: string | string[]) {
 }
 
 async function prepareCampaignHtml(campaign: Campaign) {
-  if (campaign.content) {
+  if (campaign.content || campaign.html) {
     try {
-      return await renderEmailContent(campaign.content);
+      return await prepareCampaignSource(campaign);
     } catch (error) {
+      if (error instanceof UnsendApiError) throw error;
       logger.error(
         {
           campaignId: campaign.id,
@@ -80,72 +83,48 @@ async function prepareCampaignHtml(campaign: Campaign) {
       );
       throw new Error("Failed to parse campaign content");
     }
-  }
-
-  if (campaign.html) {
-    return campaign.html;
   }
 
   throw new Error("No content added for campaign");
 }
 
-async function renderCampaignHtmlForContact({
-  campaign,
-  contact,
-  unsubscribeUrl,
-  allowedVariables,
-}: {
-  campaign: Campaign;
-  contact: Contact;
-  unsubscribeUrl: string;
-  allowedVariables: string[];
-}) {
-  if (campaign.content) {
-    try {
-      const variables = {
-        email: contact.email,
-        firstName: contact.firstName,
-        lastName: contact.lastName,
-        ...allowedVariables.reduce(
-          (acc, variable) => {
-            const value = getContactReplacementValue({
-              contact,
-              key: variable,
-              allowedVariables,
-            });
-
-            if (value !== undefined) {
-              acc[variable] = value;
-            }
-
-            return acc;
-          },
-          {} as Record<string, string | null | undefined>,
-        ),
-      };
-
-      return renderEmailContent(campaign.content, { variables, unsubscribeUrl });
-    } catch (error) {
-      logger.error(
-        {
-          campaignId: campaign.id,
-          teamId: campaign.teamId,
-          errorName: error instanceof Error ? error.name : "UnknownError",
-        },
-        "Failed to parse campaign content",
-      );
-      throw new Error("Failed to parse campaign content");
-    }
+async function renderCampaignForContact(
+  job: CampaignEmailJob,
+  unsubscribeUrl: string,
+) {
+  const { campaign, source, contact, allowedVariables } = job;
+  // Existing raw campaigns retain their original substitution and text policy.
+  if (source.sourceKind === "html") {
+    const body = replaceUnsubscribePlaceholders(source.html, unsubscribeUrl);
+    const preview = campaign.previewText
+      ? replaceContactVariables(campaign.previewText, contact, allowedVariables)
+      : undefined;
+    return {
+      html: addCampaignPreview(
+        replaceContactVariables(body, contact, allowedVariables),
+        preview,
+      ),
+      subject: replaceContactVariables(
+        campaign.subject,
+        contact,
+        allowedVariables,
+      ),
+    };
   }
-
-  if (!campaign.html) {
-    throw new Error("No HTML content for campaign");
-  }
-
-  let html = replaceUnsubscribePlaceholders(campaign.html, unsubscribeUrl);
-  html = replaceContactVariables(html, contact, allowedVariables);
-
-  return html;
+  const variables = Object.fromEntries(
+    allowedVariables.map((key) => [
+      key,
+      getContactReplacementValue({ contact, key, allowedVariables }),
+    ]),
+  );
+  return renderSource(source, {
+    kind: "campaign",
+    purpose: "delivery",
+    subject: campaign.subject,
+    previewText: campaign.previewText,
+    variables,
+    actions: { unsubscribe: unsubscribeUrl },
+  });
 }
 
 export async function createCampaignFromApi({
@@ -184,21 +163,6 @@ export async function createCampaignFromApi({
     });
   }
 
-  if (content) {
-    try {
-      JSON.parse(content);
-    } catch (error) {
-      logger.error(
-        { teamId, errorName: error instanceof Error ? error.name : "UnknownError" },
-        "Invalid campaign content JSON from API",
-      );
-      throw new UnsendApiError({
-        code: "BAD_REQUEST",
-        message: "Invalid content JSON",
-      });
-    }
-  }
-
   const contactBook = await db.contactBook.findUnique({
     where: { id: contactBookId, teamId },
     select: { id: true },
@@ -231,18 +195,20 @@ export async function createCampaignFromApi({
     domain = await validateDomainFromEmail(from, teamId);
   }
 
-  const sanitizedHtml = html?.trim();
   const sanitizedContent = content ?? null;
-
-  const unsubPlaceholderFound = campaignHasUnsubscribePlaceholder(
-    sanitizedContent,
-    sanitizedHtml,
-  );
-
-  if (!unsubPlaceholderFound) {
+  let sanitizedHtml: string;
+  try {
+    sanitizedHtml = await prepareCampaignSource({
+      content,
+      html,
+      subject,
+      previewText,
+    });
+  } catch (error) {
+    if (error instanceof UnsendApiError) throw error;
     throw new UnsendApiError({
       code: "BAD_REQUEST",
-      message: "Campaign must include an unsubscribe link before sending",
+      message: "Invalid content JSON",
     });
   }
 
@@ -378,15 +344,6 @@ export async function sendCampaign(id: string) {
     throw new Error("No HTML content for campaign");
   }
 
-  const unsubPlaceholderFound = campaignHasUnsubscribePlaceholder(
-    campaign.content,
-    html,
-  );
-
-  if (!unsubPlaceholderFound) {
-    throw new Error("Campaign must include an unsubscribe link before sending");
-  }
-
   // Count subscribed contacts for total, don't load all into memory
   const total = await db.contact.count({
     where: { contactBookId: campaign.contactBookId, subscribed: true },
@@ -458,17 +415,6 @@ export async function scheduleCampaign({
     throw new UnsendApiError({
       code: "BAD_REQUEST",
       message: "No HTML content for campaign",
-    });
-  }
-
-  const unsubPlaceholderFound = campaignHasUnsubscribePlaceholder(
-    campaign.content,
-    html,
-  );
-  if (!unsubPlaceholderFound) {
-    throw new UnsendApiError({
-      code: "BAD_REQUEST",
-      message: "Campaign must include an unsubscribe link before scheduling",
     });
   }
 
@@ -1161,6 +1107,7 @@ export async function lockCampaignAudience(
 }
 
 type CampaignEmailJob = {
+  source: ReadableSource;
   firstEmail: boolean;
   contact: Contact;
   campaign: Campaign;
@@ -1288,7 +1235,7 @@ export async function recordCampaignContactFailure({
 }
 
 async function processContactEmail(jobData: CampaignEmailJob) {
-  const { contact, campaign, emailConfig, allowedVariables } = jobData;
+  const { contact, campaign, emailConfig } = jobData;
 
   async function createEmail(args: { data: Prisma.EmailUncheckedCreateInput }) {
     if (!jobData.firstEmail) return db.email.create(args);
@@ -1343,22 +1290,9 @@ async function processContactEmail(jobData: CampaignEmailJob) {
   // Check if the contact's email (TO recipient) is suppressed
   const isContactSuppressed = filteredToEmails.length === 0;
 
-  const renderedHtml = await renderCampaignHtmlForContact({
-    campaign,
-    contact,
+  const { html, subject } = await renderCampaignForContact(
+    jobData,
     unsubscribeUrl,
-    allowedVariables,
-  });
-  const html = addCampaignPreview(
-    renderedHtml,
-    campaign.previewText
-      ? replaceContactVariables(campaign.previewText, contact, allowedVariables)
-      : undefined,
-  );
-  const subject = replaceContactVariables(
-    emailConfig.subject,
-    contact,
-    allowedVariables,
   );
 
   if (isContactSuppressed) {
@@ -1470,6 +1404,9 @@ async function processContactEmail(jobData: CampaignEmailJob) {
     emailConfig.region,
     false,
     oneClickUnsubUrl,
+    undefined,
+    undefined,
+    true,
   );
   return true;
 }
@@ -1638,6 +1575,7 @@ export class CampaignBatchService {
         if (count === 0 && !(await canContinueBatch(campaign))) return;
       }
 
+      const source = readEmailSource(campaign);
       const contacts = await getCampaignBatchContacts(
         campaign.contactBookId,
         campaign.lastCursor,
@@ -1694,6 +1632,7 @@ export class CampaignBatchService {
 
         try {
           const processed = await processContactEmail({
+            source,
             firstEmail,
             contact,
             campaign,

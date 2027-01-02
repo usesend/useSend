@@ -1,14 +1,14 @@
 import { Queue, UnrecoverableError, Worker } from "bullmq";
 import { env } from "~/env";
 import { EmailAttachment } from "~/types";
-import { compile } from "html-to-text";
+import { toEmailText } from "~/server/utils/email-content";
 import { getConfigurationSetName } from "~/utils/ses-utils";
 import { db } from "../db";
 import { sendRawEmail } from "../aws/ses";
 import { getRedis, BULL_PREFIX } from "../redis";
 import { DEFAULT_QUEUE_OPTIONS } from "../queue/queue-constants";
 import { logger } from "../logger/log";
-import { countMailboxes } from "../utils/from-address";
+import { parseMailboxes } from "~/server/utils/from-address";
 import { createWorkerHandler, TeamJob } from "../queue/bullmq-context";
 import { LimitService } from "./limit-service";
 import {
@@ -17,14 +17,8 @@ import {
 } from "../utils/contact-variable-replacement";
 // Notifications about limits are handled inside LimitService.
 
-const campaignHtmlToText = compile({
-  selectors: [
-    { selector: "div[data-usesend-preview]", format: "skip" },
-    { selector: "img", format: "skip" },
-  ],
-});
-
 type QueueEmailJob = TeamJob<{
+  subjectResolved?: true;
   emailId: string;
   timestamp: number;
   unsubUrl?: string;
@@ -187,6 +181,7 @@ export class EmailQueueService {
     unsubUrl?: string,
     delay?: number,
     content?: { text?: string; html?: string },
+    subjectResolved?: true,
   ) {
     if (!this.initialized) {
       await this.init();
@@ -207,6 +202,7 @@ export class EmailQueueService {
         isBulk,
         teamId,
         content,
+        subjectResolved,
       },
       { jobId: emailId, delay, ...EMAIL_JOB_OPTIONS },
     );
@@ -432,11 +428,16 @@ async function executeEmail(job: QueueEmailJob) {
   const text = content
     ? content.text
     : email.campaignId && email.html
-      ? campaignHtmlToText(email.html)
+      ? toEmailText(email.html)
       : email.text || undefined;
   let subject = email.subject;
 
-  if (email.campaignId && email.contactId && subject.includes("{{")) {
+  if (
+    !job.data.subjectResolved &&
+    email.campaignId &&
+    email.contactId &&
+    subject.includes("{{")
+  ) {
     const contact = await db.contact.findUnique({
       where: { id: email.contactId },
       include: {
@@ -477,17 +478,18 @@ async function executeEmail(job: QueueEmailJob) {
 
   try {
     // Check limits right before sending (cloud-only)
+    const recipients = parseMailboxes([
+      ...email.to,
+      ...(email.cc ?? []),
+      ...(email.bcc ?? []),
+    ]);
     const limitCheck = await LimitService.checkEmailLimit(
       email.teamId,
-      email.to,
+      recipients,
       {
         id: email.id,
         // Mailboxes as Nodemailer will send them, not array entries.
-        recipients: countMailboxes([
-          ...email.to,
-          ...(email.cc ?? []),
-          ...(email.bcc ?? []),
-        ]),
+        recipients: recipients.length,
       },
     );
     logger.info({ limitCheck }, `[EmailQueueService]: Limit check`);

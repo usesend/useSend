@@ -529,6 +529,43 @@ describe("scheduleCampaign", () => {
     },
   );
 
+  it.each([
+    { type: "paragraph", content: [{ type: "text", text: "No link" }] },
+    {
+      type: "image",
+      attrs: {
+        src: "https://example.com",
+        title: "{{unsend_unsubscribe_url}}",
+      },
+    },
+    {
+      type: "paragraph",
+      content: [
+        {
+          type: "text",
+          text: "No link",
+          marks: [
+            {
+              type: "link",
+              attrs: {
+                href: "https://example.com/?a={{unsend_unsubscribe_url}}",
+              },
+            },
+          ],
+        },
+      ],
+    },
+  ])(
+    "rejects JSON without unsubscribe even with a stale HTML link",
+    async (block) => {
+      mockDb.campaign.findUnique.mockResolvedValueOnce({
+        ...(await mockDb.campaign.findUnique()),
+        content: JSON.stringify({ type: "doc", content: [block] }),
+      });
+      await expect(scheduleCampaign(input)).rejects.toThrow(/unsubscribe/);
+      expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
+    },
+  );
   it("still schedules HTML with an unsubscribe marker in visible text", async () => {
     const html = "<p>Unsubscribe: {{usesend_unsubscribe_url}}</p>";
     mockDb.campaign.findUnique.mockResolvedValue({
@@ -1279,6 +1316,9 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
       expect.stringContaining(
         "/api/unsubscribe-oneclick?id=contact_2-campaign_1&hash=",
       ),
+      undefined,
+      undefined,
+      true,
     );
   });
 
