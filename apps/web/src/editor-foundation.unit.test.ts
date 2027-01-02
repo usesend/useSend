@@ -304,6 +304,28 @@ describe("mapped uploads and multi-block drag", () => {
     expect(revoke).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["clear", "replace"])(
+    "cancels uploads at both document boundaries on whole-draft %s",
+    async (operation) => {
+      const pending = pendingUpload();
+      for (const pos of [0, editor.state.doc.content.size]) {
+        startImageUpload(editor.view, pos, file, () => pending.promise);
+      }
+      if (operation === "clear") {
+        editor.commands.selectAll();
+        editor.commands.deleteSelection();
+      } else {
+        editor.commands.setContent("<p>Replacement</p>");
+      }
+      const saved = editor.getJSON();
+      expect(revoke).toHaveBeenCalledTimes(2);
+      pending.resolve("https://example.com/late");
+      await pending.promise;
+      expect(editor.getJSON()).toEqual(saved);
+      expect(revoke).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it("keeps an upload when Backspace removes only the preceding character", async () => {
     const pending = pendingUpload();
     editor.commands.setTextSelection(2);

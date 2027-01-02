@@ -64,6 +64,20 @@ function mapUploads(tr: Transaction, set: DecorationSet) {
   }
   if (!tr.docChanged || set === DecorationSet.empty) return set;
 
+  // A whole-draft replacement also discards slots at either boundary.
+  // An upload completing in the only empty paragraph can span the same range.
+  if (
+    !action?.image &&
+    tr.steps.some(
+      (step, i) =>
+        step instanceof ReplaceStep &&
+        step.from === 0 &&
+        step.to === tr.docs[i]!.content.size
+    )
+  ) {
+    return DecorationSet.empty;
+  }
+
   // Replacing an empty paragraph consumes every widget at that position.
   // Keep concurrent uploads in insertion order, regardless of completion order.
   const peers = action?.image ? set.find(action.position, action.position) : [];
