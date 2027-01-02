@@ -2,10 +2,14 @@
 
 import { api } from "~/trpc/react";
 import { Spinner } from "@usesend/ui/src/spinner";
-import { Button } from "@usesend/ui/src/button";
+import { readDraft, serializeDraft } from "@usesend/email-editor/src/draft";
+import {
+  DraftRecovery,
+  ImageRecovery,
+} from "~/components/email-editor/DraftRecovery";
 import { Input } from "@usesend/ui/src/input";
 import { Editor } from "@usesend/email-editor";
-import { use, useMemo, useState } from "react";
+import { use, useMemo, useRef, useState } from "react";
 import { Campaign } from "@prisma/client";
 import {
   Select,
@@ -13,27 +17,8 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@usesend/ui/src/select";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@usesend/ui/src/dialog";
-import { z } from "zod";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@usesend/ui/src/form";
 import { toast } from "@usesend/ui/src/toaster";
-import { useDebouncedCallback } from "use-debounce";
+import { useDraftSave } from "~/components/email-editor/useDraftSave";
 import { formatDistanceToNow } from "date-fns";
 import {
   Accordion,
@@ -41,17 +26,13 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@usesend/ui/src/accordion";
-import ScheduleCampaign from "../../schedule-campaign";
+import ScheduleCampaign from "~/app/(dashboard)/campaigns/schedule-campaign";
 import { useRouter } from "next/navigation";
 import {
   CAMPAIGN_AUDIENCE_LOCKED,
   canScheduleCampaign,
   getCampaignEditorVariables,
 } from "~/lib/constants/campaign";
-
-const sendSchema = z.object({
-  confirmation: z.string(),
-});
 
 const IMAGE_SIZE_LIMIT = 10 * 1024 * 1024;
 
@@ -93,7 +74,12 @@ export default function EditCampaignPage({
     return <div>Campaign not found</div>;
   }
 
-  return <CampaignEditor campaign={campaign} />;
+  return (
+    <CampaignEditor
+      key={`${campaign.teamId}:${campaign.id}`}
+      campaign={campaign}
+    />
+  );
 }
 
 function CampaignEditor({
@@ -109,43 +95,66 @@ function CampaignEditor({
   const contactBooksQuery = api.contacts.getContactBooks.useQuery({});
   const utils = api.useUtils();
 
-  const [json, setJson] = useState<Record<string, any> | undefined>(
-    campaign.content ? JSON.parse(campaign.content) : undefined,
+  const [draft] = useState(() => readDraft(campaign.content, campaign.html));
+  const [needsRepair, setNeedsRepair] = useState(
+    draft.kind === "visual" && !!draft.original,
   );
-  const [isSaving, setIsSaving] = useState(false);
+  const pendingUploads = useRef(false);
+  const [uploading, setUploading] = useState(false);
+  const metadataWrites = useRef(0);
+  const [savingDetails, setSavingDetails] = useState(false);
   const [name, setName] = useState(campaign.name);
   const [subject, setSubject] = useState(campaign.subject);
   const [from, setFrom] = useState(campaign.from);
   const [contactBookId, setContactBookId] = useState(campaign.contactBookId);
-  const [replyTo, setReplyTo] = useState<string | undefined>(
-    campaign.replyTo[0],
-  );
+  const [replyTo, setReplyTo] = useState(campaign.replyTo.join("\n"));
   const [previewText, setPreviewText] = useState<string | null>(
     campaign.previewText,
   );
 
+  const scope = { id: `campaign:${campaign.id}` };
   const updateCampaignMutation = api.campaign.updateCampaign.useMutation({
+    scope,
+    onMutate: () => {
+      metadataWrites.current++;
+      setSavingDetails(true);
+    },
+    onSettled: () => {
+      metadataWrites.current--;
+      setSavingDetails(metadataWrites.current > 0);
+    },
     onSuccess: () => {
       utils.campaign.getCampaign.invalidate();
-      setIsSaving(false);
+    },
+  });
+  const updateBody = api.campaign.updateCampaign.useMutation({
+    scope,
+    onSuccess: () => {
+      setNeedsRepair(false);
+      utils.campaign.getCampaign.invalidate();
     },
   });
   const getUploadUrl = api.campaign.generateImagePresignedUrl.useMutation();
 
-  function updateEditorContent() {
-    if (isApiCampaign) {
-      return;
-    }
-    updateCampaignMutation.mutate({
-      campaignId: campaign.id,
-      content: JSON.stringify(json),
-    });
-  }
-
-  const deboucedUpdateCampaign = useDebouncedCallback(
-    updateEditorContent,
-    1000,
+  const body = useDraftSave((content) =>
+    updateBody.mutateAsync({ campaignId: campaign.id, content }),
   );
+  const blocked = uploading
+    ? "Finish or remove pending image uploads before scheduling."
+    : savingDetails
+      ? "Saving campaign details…"
+      : undefined;
+
+  async function prepareSchedule() {
+    if (pendingUploads.current || metadataWrites.current) return false;
+    const saved = await body.flush();
+    return (
+      saved &&
+      !body.isDirty() &&
+      !pendingUploads.current &&
+      !metadataWrites.current
+    );
+  }
 
   const handleFileChange = async (file: File) => {
     if (file.size > IMAGE_SIZE_LIMIT) {
@@ -216,25 +225,40 @@ function CampaignEditor({
             }}
           />
           <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2 text-sm text-gray-500">
-              {isSaving ? (
-                <div className="h-2 w-2 bg-yellow-500 rounded-full" />
+            <div className="flex items-center gap-2 whitespace-nowrap text-sm text-gray-500">
+              {body.status === "failed" ? (
+                <button
+                  type="button"
+                  onClick={() => void body.flush()}
+                  className="text-destructive underline"
+                >
+                  Save failed. Retry
+                </button>
+              ) : body.status === "saving" ? (
+                <span role="status">Saving draft…</span>
               ) : (
-                <div className="h-2 w-2 bg-emerald-500 rounded-full" />
+                <>
+                  <div className="h-2 w-2 bg-emerald-500 rounded-full" />
+                  {formatDistanceToNow(campaign.updatedAt) ===
+                  "less than a minute"
+                    ? "just now"
+                    : `${formatDistanceToNow(campaign.updatedAt)} ago`}
+                </>
               )}
-              {formatDistanceToNow(campaign.updatedAt) === "less than a minute"
-                ? "just now"
-                : `${formatDistanceToNow(campaign.updatedAt)} ago`}
             </div>
 
-            {canScheduleCampaign(campaign.status) && (
-              <ScheduleCampaign
-                campaign={campaign}
-                onScheduled={() => {
-                  router.push(`/campaigns/${campaign.id}`);
-                }}
-              />
-            )}
+            {draft.kind !== "recovery" &&
+              !needsRepair &&
+              canScheduleCampaign(campaign.status) && (
+                <ScheduleCampaign
+                  campaign={campaign}
+                  blocked={blocked}
+                  beforeSchedule={prepareSchedule}
+                  onScheduled={() => {
+                    router.push(`/campaigns/${campaign.id}`);
+                  }}
+                />
+              )}
           </div>
         </div>
 
@@ -275,7 +299,10 @@ function CampaignEditor({
                   disabled={isApiCampaign}
                   readOnly={isApiCampaign}
                 />
-                <AccordionTrigger className="py-0"></AccordionTrigger>
+                <AccordionTrigger
+                  className="py-0"
+                  aria-label="Campaign details"
+                />
               </div>
 
               <AccordionContent className=" flex flex-col gap-4">
@@ -316,33 +343,40 @@ function CampaignEditor({
                   />
                 </div>
                 <div className="flex items-center gap-4">
-                  <label className="block text-sm  w-[80px] text-muted-foreground">
+                  <label
+                    htmlFor="reply-to"
+                    className="block text-sm  w-[80px] text-muted-foreground"
+                  >
                     Reply To
                   </label>
-                  <input
-                    type="text"
+                  <textarea
+                    id="reply-to"
+                    rows={Math.min(5, replyTo.split("\n").length)}
                     value={replyTo}
                     onChange={(e) => {
                       setReplyTo(e.target.value);
                     }}
                     className="mt-1 py-1 text-sm block w-full outline-none border-b border-transparent bg-transparent focus:border-border"
-                    placeholder="hello@example.com"
+                    placeholder="One reply address per line"
                     onBlur={() => {
                       if (isApiCampaign) {
                         return;
                       }
-                      if (replyTo === campaign.replyTo[0]) {
+                      if (replyTo === campaign.replyTo.join("\n")) {
                         return;
                       }
                       updateCampaignMutation.mutate(
                         {
                           campaignId: campaign.id,
-                          replyTo: replyTo ? [replyTo] : [],
+                          replyTo: replyTo
+                            .split("\n")
+                            .map((address) => address.trim())
+                            .filter(Boolean),
                         },
                         {
                           onError: (e) => {
                             toast.error(`${e.message}. Reverting changes.`);
-                            setReplyTo(campaign.replyTo[0]);
+                            setReplyTo(campaign.replyTo.join("\n"));
                           },
                         },
                       );
@@ -353,23 +387,24 @@ function CampaignEditor({
                 </div>
 
                 <div className="flex items-center gap-4">
-                  <label className="block text-sm  w-[80px] text-muted-foreground">
+                  <label
+                    htmlFor="preview-text"
+                    className="block text-sm  w-[80px] text-muted-foreground"
+                  >
                     Preview
                   </label>
                   <input
+                    id="preview-text"
                     type="text"
-                    value={previewText ?? undefined}
+                    value={previewText ?? ""}
                     onChange={(e) => {
-                      setPreviewText(e.target.value);
+                      setPreviewText(e.target.value || null);
                     }}
                     onBlur={() => {
                       if (isApiCampaign) {
                         return;
                       }
-                      if (
-                        previewText === campaign.previewText ||
-                        !previewText
-                      ) {
+                      if (previewText === campaign.previewText) {
                         return;
                       }
                       updateCampaignMutation.mutate(
@@ -380,7 +415,7 @@ function CampaignEditor({
                         {
                           onError: (e) => {
                             toast.error(`${e.message}. Reverting changes.`);
-                            setPreviewText(campaign.previewText ?? "");
+                            setPreviewText(campaign.previewText);
                           },
                         },
                       );
@@ -461,7 +496,9 @@ function CampaignEditor({
           </AccordionItem>
         </Accordion>
 
-        {!campaign.content && campaign.html ? (
+        {draft.kind === "recovery" ? (
+          <DraftRecovery source={draft.original} />
+        ) : draft.kind === "html" ? (
           <div className="mx-auto w-[700px]">
             <p className="mb-4 text-center text-sm text-muted-foreground">
               Read-only HTML preview. To edit visually, recreate this campaign
@@ -472,7 +509,7 @@ function CampaignEditor({
               title="Campaign email preview"
               sandbox=""
               referrerPolicy="no-referrer"
-              srcDoc={campaign.html}
+              srcDoc={draft.html}
             />
           </div>
         ) : isApiCampaign ? (
@@ -480,24 +517,28 @@ function CampaignEditor({
             This campaign was created via the API and is read-only here.
           </p>
         ) : (
-          <div className=" rounded-lg bg-gray-50 w-[700px] mx-auto p-10">
-            <div className="w-[600px] mx-auto">
-              <Editor
-                key={`campaign-editor-${contactBookId ?? "none"}-${editorVariables.join(",")}`}
-                initialContent={json}
-                onUpdate={(content) => {
-                  setJson(content.getJSON());
-                  setIsSaving(true);
-                  deboucedUpdateCampaign();
-                }}
-                variables={editorVariables}
-                variableSuggestionsHelperText={variableSuggestionsHelperText}
-                uploadImage={
-                  campaign.imageUploadSupported ? handleFileChange : undefined
-                }
-              />
+          <ImageRecovery original={draft.original}>
+            <div className=" rounded-lg bg-gray-50 w-[700px] mx-auto p-10">
+              <div className="w-[600px] mx-auto">
+                <Editor
+                  key={`campaign:${campaign.teamId}:${campaign.id}`}
+                  initialContent={draft.content}
+                  onUpdate={(content) => {
+                    body.queue(serializeDraft(content.getJSON()));
+                  }}
+                  onPendingUploadsChange={(pending) => {
+                    pendingUploads.current = pending;
+                    setUploading(pending);
+                  }}
+                  variables={editorVariables}
+                  variableSuggestionsHelperText={variableSuggestionsHelperText}
+                  uploadImage={
+                    campaign.imageUploadSupported ? handleFileChange : undefined
+                  }
+                />
+              </div>
             </div>
-          </div>
+          </ImageRecovery>
         )}
       </div>
     </div>

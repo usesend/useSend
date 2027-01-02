@@ -1,13 +1,16 @@
 import { Extension } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import {
   NodeSelection,
   Plugin,
   PluginKey,
-  TextSelection,
+  EditorState,
+  Selection,
 } from "@tiptap/pm/state";
 import { Fragment, Slice, Node } from "@tiptap/pm/model";
 
 import { EditorView } from "@tiptap/pm/view";
+import { dropPoint } from "@tiptap/pm/transform";
 
 export interface GlobalDragHandleOptions {
   /**
@@ -88,10 +91,46 @@ function calcNodePos(pos: number, view: EditorView) {
   return pos;
 }
 
+export function selectedBlocks(
+  { doc, selection }: EditorState,
+  draggedPos: number
+) {
+  if (selection.empty || selection instanceof NodeSelection) return;
+  const { $from, $to } = selection;
+  const from = $from.depth ? $from.before(1) : $from.pos;
+  const to = $to.depth ? $to.after(1) : $to.pos;
+  if (draggedPos < from || draggedPos >= to || !doc.nodeAt(from)) return;
+  const slice = doc.slice(from, to);
+  if (slice.content.childCount > 1) return { from, to, slice };
+}
+
+export function dropBlocks(
+  state: EditorState,
+  blocks: NonNullable<ReturnType<typeof selectedBlocks>>,
+  target: number,
+  move: boolean
+) {
+  const { from, to, slice } = blocks;
+  const pos = dropPoint(state.doc, target, slice);
+  if (pos === null || (move && pos >= from && pos <= to)) return;
+  const tr = closeHistory(state.tr);
+  if (move) {
+    if (to > state.doc.content.size || !state.doc.slice(from, to).eq(slice))
+      return;
+    tr.delete(from, to);
+  }
+  const mapped = tr.mapping.map(pos);
+  tr.insert(mapped, slice.content);
+  return tr
+    .setSelection(Selection.near(tr.doc.resolve(mapped)))
+    .setMeta("uiEvent", "drop");
+}
+
 export function DragHandlePlugin(
   options: GlobalDragHandleOptions & { pluginKey: string }
 ) {
   let listType = "";
+  let blocks: ReturnType<typeof selectedBlocks>;
   function handleDragStart(event: DragEvent, view: EditorView) {
     view.focus();
 
@@ -102,60 +141,25 @@ export function DragHandlePlugin(
       y: event.clientY,
     });
 
-    if (!(node instanceof Element)) return;
+    if (!(node instanceof Element) || !view.dom.contains(node)) return;
 
     let draggedNodePos = nodePosAtDOM(node, view, options);
     if (draggedNodePos == null || draggedNodePos < 0) return;
     draggedNodePos = calcNodePos(draggedNodePos, view);
 
-    const { from, to } = view.state.selection;
-    const diff = from - to;
-
-    const fromSelectionPos = calcNodePos(from, view);
-    let differentNodeSelected = false;
-
-    const nodePos = view.state.doc.resolve(fromSelectionPos);
-
-    // Check if nodePos points to the top level node
-    if (nodePos.node().type.name === "doc") differentNodeSelected = true;
-    else {
-      const nodeSelection = NodeSelection.create(
-        view.state.doc,
-        nodePos.before()
-      );
-
-      // Check if the node where the drag event started is part of the current selection
-      differentNodeSelected = !(
-        draggedNodePos + 1 >= nodeSelection.$from.pos &&
-        draggedNodePos <= nodeSelection.$to.pos
-      );
-    }
-    let selection = view.state.selection;
-    if (
-      !differentNodeSelected &&
-      diff !== 0 &&
-      !(view.state.selection instanceof NodeSelection)
-    ) {
-      const endSelection = NodeSelection.create(view.state.doc, to - 1);
-      selection = TextSelection.create(
-        view.state.doc,
-        draggedNodePos,
-        endSelection.$to.pos
-      );
-    } else {
-      selection = NodeSelection.create(view.state.doc, draggedNodePos);
-
-      // if inline node is selected, e.g mention -> go to the parent node to select the whole node
-      // if table row is selected, go to the parent node to select the whole node
-      if (
-        (selection as NodeSelection).node.type.isInline ||
-        (selection as NodeSelection).node.type.name === "tableRow"
-      ) {
-        let $pos = view.state.doc.resolve(selection.from);
-        selection = NodeSelection.create(view.state.doc, $pos.before());
+    blocks = selectedBlocks(view.state, draggedNodePos);
+    listType = "";
+    if (!blocks) {
+      if (!view.state.doc.nodeAt(draggedNodePos)) return;
+      let selection = NodeSelection.create(view.state.doc, draggedNodePos);
+      if (selection.node.isInline && selection.$from.depth) {
+        selection = NodeSelection.create(
+          view.state.doc,
+          selection.$from.before()
+        );
       }
+      view.dispatch(view.state.tr.setSelection(selection));
     }
-    view.dispatch(view.state.tr.setSelection(selection));
 
     // If the selected node is a list item, we need to save the type of the wrapping list e.g. OL or UL
     if (
@@ -165,8 +169,7 @@ export function DragHandlePlugin(
       listType = node.parentElement!.tagName;
     }
 
-    const slice = view.state.selection.content();
-    console.log(slice, view);
+    const slice = blocks?.slice ?? view.state.selection.content();
     const { dom, text } = view.serializeForClipboard(slice);
 
     event.dataTransfer.clearData();
@@ -176,7 +179,7 @@ export function DragHandlePlugin(
 
     event.dataTransfer.setDragImage(node, 0, 0);
 
-    view.dragging = { slice, move: event.ctrlKey };
+    view.dragging = { slice, move: !(event.ctrlKey || event.altKey) };
   }
 
   let dragHandleElement: HTMLElement | null = null;
@@ -217,8 +220,13 @@ export function DragHandlePlugin(
       function onDragHandleDragStart(e: DragEvent) {
         handleDragStart(e, view);
       }
+      function clearDrag() {
+        blocks = undefined;
+        view.dragging = null;
+      }
 
       dragHandleElement.addEventListener("dragstart", onDragHandleDragStart);
+      dragHandleElement.addEventListener("dragend", clearDrag);
 
       function onDragHandleDrag(e: DragEvent) {
         hideDragHandle();
@@ -248,6 +256,7 @@ export function DragHandlePlugin(
             dragHandleElement?.remove?.();
           }
           dragHandleElement?.removeEventListener("drag", onDragHandleDrag);
+          dragHandleElement?.removeEventListener("dragend", clearDrag);
           dragHandleElement?.removeEventListener(
             "dragstart",
             onDragHandleDragStart
@@ -261,6 +270,17 @@ export function DragHandlePlugin(
       };
     },
     props: {
+      handleDrop(view, event, slice, moved) {
+        if (!blocks || !view.dragging || !slice.eq(blocks.slice)) return false;
+        const target = view.posAtCoords({
+          left: event.clientX,
+          top: event.clientY,
+        });
+        const tr = target && dropBlocks(view.state, blocks, target.pos, moved);
+        blocks = undefined;
+        if (tr) view.dispatch(tr);
+        return true;
+      },
       handleDOMEvents: {
         mousemove: (view, event) => {
           if (!view.editable) {
@@ -279,6 +299,7 @@ export function DragHandlePlugin(
 
           if (
             !(node instanceof Element) ||
+            !view.dom.contains(node) ||
             node.matches(excludedTagList) ||
             notDragging
           ) {
@@ -322,6 +343,7 @@ export function DragHandlePlugin(
         drop: (view, event) => {
           view.dom.classList.remove("dragging");
           hideDragHandle();
+          if (blocks || !view.dragging) return;
           let droppedNode: Node | null = null;
           const dropPos = view.posAtCoords({
             left: event.clientX,
@@ -352,7 +374,7 @@ export function DragHandlePlugin(
               droppedNode
             );
             const slice = new Slice(Fragment.from(newList), 0, 0);
-            view.dragging = { slice, move: event.ctrlKey };
+            view.dragging = { slice, move: view.dragging.move };
           }
         },
         dragend: (view) => {

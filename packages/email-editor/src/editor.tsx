@@ -1,14 +1,7 @@
 "use client";
 
-import {
-  BubbleMenu,
-  EditorContent,
-  EditorProvider,
-  FloatingMenu,
-  useEditor,
-} from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import React, { useRef } from "react";
+import { EditorContent, useEditor } from "@tiptap/react";
+import React, { useEffect, useRef } from "react";
 import { TextMenu } from "./menus/TextMenu";
 import { cn } from "@usesend/ui/lib/utils";
 
@@ -69,6 +62,7 @@ export type EditorProps = {
   initialContent?: Content;
   variables?: Array<string>;
   uploadImage?: UploadFn;
+  onPendingUploadsChange?: (pending: boolean) => void;
   variableSuggestionsHelperText?: string;
 };
 
@@ -77,37 +71,40 @@ export const Editor: React.FC<EditorProps> = ({
   initialContent,
   variables,
   uploadImage,
+  onPendingUploadsChange,
   variableSuggestionsHelperText,
 }) => {
   const menuContainerRef = useRef(null);
+  const suggestions = useRef({
+    variables,
+    helperText: variableSuggestionsHelperText,
+  });
 
   const editor = useEditor({
     editorProps: {
       attributes: {
         class: cn("unsend-prose w-full"),
       },
-      handleDOMEvents: {
-        keydown: (_view, event) => {
-          // prevent default event listeners from firing when slash command is active
-          if (["ArrowUp", "ArrowDown", "Enter"].includes(event.key)) {
-            const slashCommand = document.querySelector("#slash-command");
-            if (slashCommand) {
-              return true;
-            }
-          }
-        },
-      },
     },
     extensions: extensions({
-      variables,
+      getVariables: () => suggestions.current,
       uploadImage,
-      variableSuggestionsHelperText,
+      onPendingUploadsChange,
     }),
     onUpdate: ({ editor }) => {
       onUpdate?.(editor);
     },
     content: initialContent,
+    immediatelyRender: false,
   });
+
+  useEffect(() => {
+    suggestions.current = {
+      variables,
+      helperText: variableSuggestionsHelperText,
+    };
+    editor?.view.dom.dispatchEvent(new Event("variablesChanged"));
+  }, [editor, variables, variableSuggestionsHelperText]);
 
   return (
     <div

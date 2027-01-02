@@ -4,6 +4,11 @@ import { api } from "~/trpc/react";
 import { Spinner } from "@usesend/ui/src/spinner";
 import { Input } from "@usesend/ui/src/input";
 import { Editor } from "@usesend/email-editor";
+import { readDraft, serializeDraft } from "@usesend/email-editor/src/draft";
+import {
+  DraftRecovery,
+  ImageRecovery,
+} from "~/components/email-editor/DraftRecovery";
 import { useState } from "react";
 import { Template } from "@prisma/client";
 import { toast } from "@usesend/ui/src/toaster";
@@ -52,7 +57,7 @@ export default function EditTemplatePage({
     return <div>Template not found</div>;
   }
 
-  return <TemplateEditor template={template} />;
+  return <TemplateEditor key={template.id} template={template} />;
 }
 
 function TemplateEditor({
@@ -62,9 +67,7 @@ function TemplateEditor({
 }) {
   const utils = api.useUtils();
 
-  const [json, setJson] = useState<Record<string, any> | undefined>(
-    template.content ? JSON.parse(template.content) : undefined,
-  );
+  const [draft] = useState(() => readDraft(template.content, template.html));
   const [isSaving, setIsSaving] = useState(false);
   const [name, setName] = useState(template.name);
   const [subject, setSubject] = useState(template.subject);
@@ -77,10 +80,10 @@ function TemplateEditor({
   });
   const getUploadUrl = api.template.generateImagePresignedUrl.useMutation();
 
-  function updateEditorContent() {
+  function updateEditorContent(content: string) {
     updateTemplateMutation.mutate({
       templateId: template.id,
-      content: JSON.stringify(json),
+      content,
     });
   }
 
@@ -95,8 +98,6 @@ function TemplateEditor({
         `File should be less than ${IMAGE_SIZE_LIMIT / 1024 / 1024}MB`,
       );
     }
-
-    console.log("file type: ", file.type);
 
     const { uploadUrl, imageUrl } = await getUploadUrl.mutateAsync({
       name: file.name,
@@ -198,18 +199,32 @@ function TemplateEditor({
 
         <div className=" rounded-lg bg-gray-50 w-full sm:w-[700px] mx-auto p-4 sm:p-10">
           <div className="w-full sm:w-[600px] mx-auto">
-            <Editor
-              initialContent={json}
-              onUpdate={(content) => {
-                setJson(content.getJSON());
-                setIsSaving(true);
-                deboucedUpdateTemplate();
-              }}
-              variables={["email", "firstName", "lastName"]}
-              uploadImage={
-                template.imageUploadSupported ? handleFileChange : undefined
-              }
-            />
+            {draft.kind === "recovery" ? (
+              <DraftRecovery source={draft.original} />
+            ) : draft.kind === "html" ? (
+              <div className="rounded-lg border bg-background p-4 text-sm">
+                <p>
+                  This template contains HTML only. The source is read-only.
+                </p>
+                <pre className="mt-4 max-h-96 overflow-auto whitespace-pre-wrap break-all">
+                  {draft.html}
+                </pre>
+              </div>
+            ) : (
+              <ImageRecovery original={draft.original}>
+                <Editor
+                  initialContent={draft.content}
+                  onUpdate={(content) => {
+                    setIsSaving(true);
+                    deboucedUpdateTemplate(serializeDraft(content.getJSON()));
+                  }}
+                  variables={["email", "firstName", "lastName"]}
+                  uploadImage={
+                    template.imageUploadSupported ? handleFileChange : undefined
+                  }
+                />
+              </ImageRecovery>
+            )}
           </div>
         </div>
       </div>

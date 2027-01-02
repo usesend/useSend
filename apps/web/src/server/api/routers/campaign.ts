@@ -65,7 +65,7 @@ export const campaignRouter = createTRPCRouter({
         name: z.string().optional(),
         from: z.string().optional(),
         subject: z.string().optional(),
-        previewText: z.string().optional(),
+        previewText: z.string().nullish(),
         content: z.string().optional(),
         html: z.string().optional(),
         contactBookId: z.string().optional(),
@@ -125,7 +125,13 @@ export const campaignRouter = createTRPCRouter({
     .input(
       z.object({
         campaignId: z.string(),
-        scheduledAt: z.union([z.string().datetime(), z.date()]).optional(),
+        scheduledAt: z
+          .union([z.string().datetime(), z.date()])
+          .refine(
+            (value) => new Date(value).getTime() > Date.now(),
+            "Choose a future date and time.",
+          )
+          .optional(),
         batchSize: z.number().min(1).max(100_000).optional(),
       }),
     )

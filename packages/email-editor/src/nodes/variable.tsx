@@ -13,6 +13,7 @@ import tippy, { GetReferenceClientRect } from "tippy.js";
 import { CheckIcon, TriangleAlert } from "lucide-react";
 
 export interface VariableOptions {
+  id: string;
   name: string;
   fallback: string;
 }
@@ -23,8 +24,6 @@ export const VariableList = forwardRef((props: any, ref) => {
   const selectItem = (index: number) => {
     const item = props.items[index];
 
-    console.log("item: ", item);
-
     if (item) {
       props.command({ id: item, name: item, fallback: "" });
     }
@@ -34,9 +33,10 @@ export const VariableList = forwardRef((props: any, ref) => {
 
   useImperativeHandle(ref, () => ({
     onKeyDown: ({ event }: { event: KeyboardEvent }) => {
+      if (!props.items.length) return false;
       if (event.key === "ArrowUp") {
         setSelectedIndex(
-          (selectedIndex + props.items.length - 1) % props.items.length,
+          (selectedIndex + props.items.length - 1) % props.items.length
         );
         return true;
       }
@@ -60,20 +60,19 @@ export const VariableList = forwardRef((props: any, ref) => {
       {props?.items?.length ? (
         props?.items?.map((item: string, index: number) => (
           <button
+            type="button"
             key={index}
             onClick={() => selectItem(index)}
             className={cn(
               "flex w-full space-x-2 rounded-md px-2 py-1 text-left text-sm text-gray-900 hover:bg-gray-100",
-              index === selectedIndex ? "bg-gray-200" : "bg-white",
+              index === selectedIndex ? "bg-gray-200" : "bg-white"
             )}
           >
             {item}
           </button>
         ))
       ) : (
-        <button className="flex w-full space-x-2 rounded-md bg-white px-2 py-1 text-left text-sm text-gray-900 hover:bg-gray-100">
-          No result
-        </button>
+        <div className="px-2 py-1 text-sm text-gray-900">No result</div>
       )}
       {props.helperText ? (
         <div className="px-2 pt-1 text-[11px] text-gray-400">
@@ -87,31 +86,42 @@ export const VariableList = forwardRef((props: any, ref) => {
 VariableList.displayName = "VariableList";
 
 export function getVariableSuggestions(
-  variables: Array<string> = [],
-  helperText?: string,
+  getVariables: () => { variables?: string[]; helperText?: string } = () => ({})
 ): Omit<SuggestionOptions, "editor"> {
+  const matches = (query: string) =>
+    [
+      ...new Set([
+        ...(getVariables().variables ?? []),
+        ...(query ? [query] : []),
+      ]),
+    ]
+      .filter((item) => item.toLowerCase().startsWith(query.toLowerCase()))
+      .slice(0, 10);
   return {
-    items: ({ query }) => {
-      return variables
-        .concat(query.length > 0 ? [query] : [])
-        .filter((item) => item.toLowerCase().startsWith(query.toLowerCase()))
-        .slice(0, 10);
-    },
+    items: ({ query }) => matches(query),
 
     render: () => {
       let component: ReactRenderer<any>;
+      let query = "";
       let popup: InstanceType<any> | null = null;
+      let detach: (() => void) | undefined;
 
       return {
         onStart: (props) => {
+          query = props.query;
           component = new ReactRenderer(VariableList, {
             props,
             editor: props.editor,
           });
-          component.updateProps({
-            ...props,
-            helperText,
-          });
+          const dom = props.editor.view.dom;
+          const refresh = () =>
+            component.updateProps({
+              items: matches(query),
+              helperText: getVariables().helperText,
+            });
+          refresh();
+          dom.addEventListener("variablesChanged", refresh);
+          detach = () => dom.removeEventListener("variablesChanged", refresh);
 
           if (!props.clientRect) {
             return;
@@ -129,9 +139,10 @@ export function getVariableSuggestions(
         },
 
         onUpdate(props) {
+          query = props.query;
           component.updateProps({
             ...props,
-            helperText,
+            helperText: getVariables().helperText,
           });
 
           if (!props.clientRect) {
@@ -144,6 +155,7 @@ export function getVariableSuggestions(
         },
 
         onKeyDown(props) {
+          if (!popup?.[0]?.state.isVisible) return false;
           if (props.event.key === "Escape") {
             popup?.[0].hide();
 
@@ -154,12 +166,10 @@ export function getVariableSuggestions(
         },
 
         onExit() {
-          if (!popup || !popup?.[0] || !component) {
-            return;
-          }
-
-          popup?.[0].destroy();
-          component.destroy();
+          detach?.();
+          popup?.[0]?.destroy();
+          popup = null;
+          component?.destroy();
         },
       };
     },
@@ -167,8 +177,9 @@ export function getVariableSuggestions(
 }
 
 export function VariableComponent(props: NodeViewProps) {
-  const { name, fallback } = props.node.attrs as VariableOptions;
-  const [fallbackValue, setFallbackValue] = useState(fallback);
+  const { id, name, fallback } = props.node.attrs as VariableOptions;
+  const [fallbackValue, setFallbackValue] = useState(fallback ?? "");
+  useEffect(() => setFallbackValue(fallback ?? ""), [fallback]);
   const [open, setOpen] = useState(false);
   const { getPos, editor } = props;
 
@@ -177,6 +188,7 @@ export function VariableComponent(props: NodeViewProps) {
     props.updateAttributes({
       fallback: fallbackValue,
     });
+    setOpen(false);
   };
 
   return (
@@ -190,9 +202,10 @@ export function VariableComponent(props: NodeViewProps) {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
+            type="button"
             className={cn(
               "inline-flex items-center justify-center rounded-md text-sm gap-1 ring-offset-white transition-colors",
-              "px-2 border border-gray-300 shadow-sm  cursor-pointer text-foreground/80",
+              "px-2 border border-gray-300 shadow-sm  cursor-pointer text-foreground/80"
             )}
             onClick={(e) => {
               e.preventDefault();
@@ -203,7 +216,7 @@ export function VariableComponent(props: NodeViewProps) {
               setOpen(true);
             }}
           >
-            <span className="">{`{{${name}}}`}</span>
+            <span>{`{{${name ?? id}}}`}</span>
             {!fallback ? (
               <TriangleAlert className="w-3 h-3 text-orange-400" />
             ) : null}
@@ -219,6 +232,7 @@ export function VariableComponent(props: NodeViewProps) {
         >
           <form onSubmit={handleSubmit} className="flex gap-2 items-center">
             <Input
+              aria-label="Fallback value"
               placeholder="Fallback value"
               value={fallbackValue}
               onChange={(e) => {
@@ -226,7 +240,13 @@ export function VariableComponent(props: NodeViewProps) {
               }}
               autoFocus
             />
-            <Button variant="silent" size="sm" className="px-1" type="submit">
+            <Button
+              aria-label="Save fallback"
+              variant="silent"
+              size="sm"
+              className="px-1"
+              type="submit"
+            >
               <CheckIcon className="h-4 w-4" />
             </Button>
           </form>

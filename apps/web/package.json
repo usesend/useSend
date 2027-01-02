@@ -94,6 +94,7 @@
   "devDependencies": {
     "@next/eslint-plugin-next": "^15.5.18",
     "@tailwindcss/postcss": "^4.1.0",
+    "@tiptap/core": "2.27.3",
     "@types/eslint": "^9.6.1",
     "@types/html-to-text": "^9.0.4",
     "@types/mime-types": "^2.1.4",
@@ -105,16 +106,17 @@
     "@typescript-eslint/parser": "^8.31.0",
     "@usesend/eslint-config": "workspace:*",
     "@usesend/typescript-config": "workspace:*",
+    "@vitest/coverage-v8": "^4.1.11",
     "eslint": "^8.57.1",
     "eslint-config-next": "^15.5.18",
+    "jsdom": "26.1.0",
     "postcss": "^8.5.14",
     "prettier": "^3.5.3",
     "prettier-plugin-tailwindcss": "^0.6.11",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.8.3",
     "vite-tsconfig-paths": "^5.1.4",
-    "vitest": "^4.1.11",
-    "@vitest/coverage-v8": "^4.1.11"
+    "vitest": "^4.1.11"
   },
   "overrides": {
     "react-is": "^19.0.0-rc-69d4b800-20241021"

@@ -1,6 +1,5 @@
 import { NodeViewProps } from "@tiptap/core";
-import { CSSProperties, useRef, useState } from "react";
-import { useEvent } from "../hooks/useEvent";
+import { useEffect, useRef, useState } from "react";
 import { NodeViewWrapper } from "@tiptap/react";
 import {
   Popover,
@@ -27,130 +26,150 @@ import {
   TooltipTrigger,
 } from "@usesend/ui/src/tooltip";
 import { Separator } from "@usesend/ui/src/separator";
-import Spinner from "@usesend/ui/src/spinner";
 import { LinkEditorPanel } from "../components/panels/LinkEditorPanel";
 import { TextEditorPanel } from "../components/panels/TextEditorPanel";
 
 const alignments: Array<AllowedAlignments> = ["left", "center", "right"];
 
-const MIN_WIDTH = 60;
+export function imageSize(
+  value: number,
+  limit: number,
+  image: HTMLImageElement
+) {
+  if (
+    !Number.isFinite(value) ||
+    value <= 0 ||
+    !Number.isFinite(limit) ||
+    limit <= 0
+  )
+    return null;
+  const width = Math.max(1, Math.min(Math.round(value), Math.floor(limit)));
+  const scaled = (width * image.naturalHeight) / image.naturalWidth;
+  const height =
+    Number.isFinite(scaled) && scaled > 0
+      ? Math.max(1, Math.round(scaled))
+      : null;
+  return { width, height };
+}
 
 export function ResizableImageTemplate(props: NodeViewProps) {
   const { node, updateAttributes, selected } = props;
 
   const imgRef = useRef<HTMLImageElement>(null);
 
-  const [resizingStyle, setResizingStyle] = useState<
-    Pick<CSSProperties, "width" | "height"> | undefined
-  >();
-
-  let {
+  const [preview, setPreview] = useState<number>();
+  const drag = useRef<{
+    x: number;
+    width: number;
+    cancel: AbortController;
+  } | null>(null);
+  const {
     alignment = "center",
     width,
-    height,
+    alt,
+    externalLink,
     borderRadius,
     borderWidth,
     borderColor,
     src,
   } = node.attrs || {};
 
-  const [widthState, setWidthState] = useState<string>(width.toString());
+  const savedWidth = String(width ?? "").replace(/px$/, "");
+  const [widthState, setWidthState] = useState(savedWidth);
+  useEffect(() => {
+    setWidthState(savedWidth);
+    setPreview(undefined);
+    return () => {
+      drag.current?.cancel.abort();
+      drag.current = null;
+    };
+  }, [savedWidth]);
   const [openLink, setOpenLink] = useState(false);
   const [openImgSrc, setOpenImgSrc] = useState(false);
   const [openAltText, setOpenAltText] = useState(false);
 
-  const handleMouseDown = useEvent(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      const imageParent = document.querySelector(
-        ".ProseMirror-selectednode"
-      ) as HTMLDivElement;
+  function sizeFor(value: number) {
+    const image = imgRef.current;
+    const column = image?.closest(".node-image") ?? props.editor.view.dom;
+    return image && imageSize(value, column.clientWidth, image);
+  }
 
-      if (!imgRef.current || !imageParent || !selected) {
-        return;
-      }
+  function revert() {
+    drag.current?.cancel.abort();
+    drag.current = null;
+    setPreview(undefined);
+    setWidthState(savedWidth);
+  }
 
-      const imageParentWidth = imageParent.offsetWidth;
-
-      event.preventDefault();
-      const direction = event.currentTarget.dataset.direction || "--";
-      const initialXPosition = event.clientX;
-      const currentWidth = imgRef.current.width;
-      const currentHeight = imgRef.current.height;
-      let newWidth = currentWidth;
-      let newHeight = currentHeight;
-      const transform = direction === "left" ? -1 : 1;
-
-      const removeListeners = () => {
-        window.removeEventListener("mousemove", mouseMoveHandler);
-        window.removeEventListener("mouseup", removeListeners);
-        updateAttributes({ width: newWidth, height: newHeight });
-        setResizingStyle(undefined);
-      };
-
-      const mouseMoveHandler = (event: MouseEvent) => {
-        newWidth = Math.max(
-          currentWidth + transform * (event.clientX - initialXPosition),
-          MIN_WIDTH
-        );
-
-        if (newWidth > imageParentWidth) {
-          newWidth = imageParentWidth;
-        }
-
-        newHeight = (newWidth / currentWidth) * currentHeight;
-
-        setResizingStyle({ width: newWidth, height: newHeight });
-        setWidthState(newWidth.toString());
-        // If mouse is up, remove event listeners
-        if (!event.buttons) {
-          return removeListeners();
-        }
-      };
-
-      window.addEventListener("mousemove", mouseMoveHandler);
-      window.addEventListener("mouseup", removeListeners);
-    }
-  );
-
-  const updateWidth = (_newWidth: string) => {
-    setWidthState(_newWidth.toString());
-    if (!imgRef.current) {
-      return;
-    }
-
-    const imageParent = document.querySelector(
-      ".ProseMirror-selectednode"
-    ) as HTMLDivElement;
-
-    const imageParentWidth = imageParent.offsetWidth;
-
-    const currentWidth = imgRef.current.width;
-    const currentHeight = imgRef.current.height;
-
-    let newWidth = Number(_newWidth);
-
-    newWidth = newWidth > 59 ? newWidth : 60;
-
-    if (newWidth > imageParentWidth) {
-      newWidth = imageParentWidth;
-    }
-
-    const newHeight = (newWidth / currentWidth) * currentHeight;
-
-    setResizingStyle({
-      width: newWidth > 59 ? newWidth : 60,
-      height: newHeight,
-    });
-  };
+  function commitSize(value: number) {
+    const size = sizeFor(value);
+    revert();
+    if (!size || value === Number(savedWidth)) return;
+    setWidthState(String(size.width));
+    if (size.width !== Number(savedWidth)) updateAttributes(size);
+  }
 
   function dragButton(direction: "left" | "right") {
+    function pointerWidth(x: number) {
+      const start = drag.current!;
+      return Math.max(
+        1,
+        start.width + (direction === "left" ? -1 : 1) * (x - start.x)
+      );
+    }
     return (
-      <div
-        role="button"
-        tabIndex={0}
-        onMouseDown={handleMouseDown}
-        data-direction={direction}
-        className=" bg-white bg-opacity-40 border rounded-3xl"
+      <button
+        type="button"
+        aria-label={`Resize image from ${direction}`}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          if (drag.current) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          const cancel = new AbortController();
+          drag.current = {
+            x: event.clientX,
+            width: imgRef.current!.width,
+            cancel,
+          };
+          event.currentTarget.ownerDocument.addEventListener(
+            "keydown",
+            (key) => {
+              if (key.key !== "Escape") return;
+              key.preventDefault();
+              key.stopPropagation();
+              revert();
+            },
+            { capture: true, signal: cancel.signal }
+          );
+        }}
+        onPointerMove={(event) => {
+          if (!drag.current) return;
+          const size = sizeFor(pointerWidth(event.clientX));
+          if (size) {
+            setPreview(size.width);
+            setWidthState(String(size.width));
+          }
+        }}
+        onPointerUp={(event) => {
+          if (drag.current) commitSize(pointerWidth(event.clientX));
+        }}
+        onPointerCancel={revert}
+        onLostPointerCapture={() => {
+          if (drag.current) revert();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") revert();
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            commitSize(
+              Math.max(
+                1,
+                imgRef.current!.width + (event.key === "ArrowRight" ? 1 : -1)
+              )
+            );
+          }
+        }}
+        className="touch-none bg-white bg-opacity-40 border rounded-3xl"
         style={{
           position: "absolute",
           height: "60px",
@@ -164,27 +183,17 @@ export function ResizableImageTemplate(props: NodeViewProps) {
     );
   }
 
-  const {
-    externalLink,
-    alt,
-    borderRadius: _br,
-    borderColor: _bc,
-    isUploading,
-    ...attrs
-  } = node.attrs || {};
-
   return (
     <NodeViewWrapper
       as="div"
       draggable
       data-drag-handle
       style={{
-        width,
-        height,
+        width: preview ?? (Number(savedWidth) || width),
+        maxWidth: "100%",
         borderRadius: Number(borderRadius),
         borderWidth: Number(borderWidth),
         borderColor,
-        ...resizingStyle,
         overflow: "hidden",
         position: "relative",
         // Weird! Basically tiptap/prose wraps this in a span and the line height causes an annoying buffer.
@@ -197,37 +206,26 @@ export function ResizableImageTemplate(props: NodeViewProps) {
         }[alignment as string] || {}),
       }}
     >
-      <Popover open={props.selected && !isUploading}>
-        <PopoverTrigger>
-          {isUploading ? (
-            <div className="relative w-full h-full">
-              <img
-                {...attrs}
-                className="flex items-center justify-center opacity-70"
-              />
-              <div className="absolute inset-0 flex items-center justify-center">
-                <Spinner className="w-8 h-8 text-foreground" />
-              </div>
-            </div>
-          ) : (
-            <img
-              {...attrs}
-              ref={imgRef}
-              style={{
-                ...resizingStyle,
-                cursor: "default",
-                marginBottom: 0,
-              }}
-            />
-          )}
-
-          {selected && !isUploading && (
-            <>
-              {dragButton("left")}
-              {dragButton("right")}
-            </>
-          )}
+      <Popover open={selected}>
+        <PopoverTrigger asChild>
+          <img
+            src={src}
+            alt={alt ?? undefined}
+            ref={imgRef}
+            style={{
+              width: "100%",
+              height: "auto",
+              cursor: "default",
+              marginBottom: 0,
+            }}
+          />
         </PopoverTrigger>
+        {selected && (
+          <>
+            {dragButton("left")}
+            {dragButton("right")}
+          </>
+        )}
         <PopoverContent
           align="start"
           side="top"
@@ -239,15 +237,26 @@ export function ResizableImageTemplate(props: NodeViewProps) {
           <TooltipProvider>
             <div className="flex items-center gap-1">
               <Tooltip>
-                <TooltipTrigger>
-                  <div className="flex items-center border border-transparent focus-within:border-border gap-2 px-1 py-0.5 rounded-md">
+                <TooltipTrigger asChild>
+                  <label className="flex items-center border border-transparent focus-within:border-border gap-2 px-1 py-0.5 rounded-md">
                     <ExpandIcon className="text-slate-700 h-4 w-4" />
                     <Input
                       value={widthState}
-                      onChange={(e) => updateWidth(e.target.value)}
+                      aria-label="Image width"
+                      inputMode="numeric"
+                      onChange={(e) => setWidthState(e.target.value)}
+                      onBlur={(e) => commitSize(Number(e.currentTarget.value))}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          if (event.key === "Escape") revert();
+                          else commitSize(Number(event.currentTarget.value));
+                        }
+                      }}
                       className="border-0 focus-visible:ring-0 h-6 p-0 w-8"
                     />
-                  </div>
+                  </label>
                 </TooltipTrigger>
                 <TooltipContent>Width</TooltipContent>
               </Tooltip>
@@ -258,6 +267,8 @@ export function ResizableImageTemplate(props: NodeViewProps) {
                     <Button
                       variant="ghost"
                       key={alignment}
+                      aria-label={`Align ${alignment}`}
+                      aria-pressed={node.attrs.alignment === alignment}
                       className=""
                       size="sm"
                       type="button"
@@ -276,11 +287,12 @@ export function ResizableImageTemplate(props: NodeViewProps) {
               <Separator orientation="vertical" className="h-6 my-auto" />
 
               <Tooltip>
-                <TooltipTrigger>
-                  <div className="flex items-center border border-transparent focus-within:border-border gap-2 px-1 py-0.5 rounded-md">
+                <TooltipTrigger asChild>
+                  <label className="flex items-center border border-transparent focus-within:border-border gap-2 px-1 py-0.5 rounded-md">
                     <ScanIcon className="text-slate-700 h-4 w-4" />
                     <Input
                       value={borderRadius}
+                      aria-label="Border radius"
                       onChange={(e) =>
                         props.updateAttributes({
                           borderRadius: e.target.value,
@@ -288,16 +300,17 @@ export function ResizableImageTemplate(props: NodeViewProps) {
                       }
                       className="border-0 focus-visible:ring-0 h-6 p-0 w-5"
                     />
-                  </div>
+                  </label>
                 </TooltipTrigger>
                 <TooltipContent>Border radius</TooltipContent>
               </Tooltip>
               <Tooltip>
-                <TooltipTrigger>
-                  <div className="flex items-center border border-transparent focus-within:border-border gap-2 px-1 py-0.5 rounded-md">
+                <TooltipTrigger asChild>
+                  <label className="flex items-center border border-transparent focus-within:border-border gap-2 px-1 py-0.5 rounded-md">
                     <BorderWidth className="text-slate-700 h-4 w-4" />
                     <Input
                       value={borderWidth}
+                      aria-label="Border width"
                       onChange={(e) =>
                         props.updateAttributes({
                           borderWidth: e.target.value,
@@ -305,31 +318,27 @@ export function ResizableImageTemplate(props: NodeViewProps) {
                       }
                       className="border-0 focus-visible:ring-0 h-6 p-0 w-5"
                     />
-                  </div>
+                  </label>
                 </TooltipTrigger>
                 <TooltipContent>Border width</TooltipContent>
               </Tooltip>
-              <Tooltip>
-                <TooltipTrigger>
-                  <ColorPickerPopup
-                    trigger={
-                      <div
-                        className="h-4 w-4 rounded border"
-                        style={{
-                          backgroundColor: borderColor,
-                        }}
-                      />
-                    }
-                    color={borderColor}
-                    onChange={(color) => {
-                      props.updateAttributes({
-                        borderColor: color,
-                      });
+              <ColorPickerPopup
+                label="Border color"
+                trigger={
+                  <div
+                    className="h-4 w-4 rounded border"
+                    style={{
+                      backgroundColor: borderColor,
                     }}
                   />
-                </TooltipTrigger>
-                <TooltipContent>Border color</TooltipContent>
-              </Tooltip>
+                }
+                color={borderColor}
+                onChange={(color) => {
+                  props.updateAttributes({
+                    borderColor: color,
+                  });
+                }}
+              />
               <Separator orientation="vertical" className="h-6 my-auto" />
               <Popover open={openImgSrc} onOpenChange={setOpenImgSrc}>
                 <PopoverTrigger asChild>
@@ -339,6 +348,7 @@ export function ResizableImageTemplate(props: NodeViewProps) {
                     size="sm"
                     type="button"
                     onClick={() => setOpenImgSrc(true)}
+                    aria-label="Image source"
                   >
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -370,6 +380,7 @@ export function ResizableImageTemplate(props: NodeViewProps) {
                         size="sm"
                         type="button"
                         onClick={() => setOpenAltText(true)}
+                        aria-label="Alt text"
                       >
                         <TypeIcon className="h-4 w-4 " />
                       </Button>
@@ -399,6 +410,7 @@ export function ResizableImageTemplate(props: NodeViewProps) {
                         size="sm"
                         type="button"
                         onClick={() => setOpenLink(true)}
+                        aria-label="Image link"
                       >
                         <LinkIcon className="h-4 w-4 " />
                       </Button>

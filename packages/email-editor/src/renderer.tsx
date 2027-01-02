@@ -11,13 +11,11 @@ import {
   Heading,
   Hr,
   Img,
-  Preview,
   Row,
   Column,
   render,
   Code,
 } from "jsx-email";
-import { AllowedAlignments } from "./types";
 import { EmailButton } from "./email-button";
 
 interface NodeOptions {
@@ -486,6 +484,25 @@ export class EmailRenderer {
     );
   }
 
+  private taskList(node: JSONContent) {
+    return (
+      <ul style={{ listStyleType: "none" }}>{this.getMappedContent(node)}</ul>
+    );
+  }
+
+  private taskItem(node: JSONContent) {
+    const [first, ...rest] = node.content ?? [];
+    return (
+      <li>
+        {node.attrs?.checked === true ? "[x] " : "[ ] "}
+        {first?.type === "paragraph"
+          ? this.getMappedContent(first)
+          : first && this.renderNode(first)}
+        {this.getMappedContent({ content: rest })}
+      </li>
+    );
+  }
+
   private orderedList(node: JSONContent, _?: NodeOptions): React.ReactNode {
     return (
       <Container style={{ maxWidth: "100%" }}>
@@ -652,7 +669,6 @@ export class EmailRenderer {
       alt,
       title,
       width = "auto",
-      height = "auto",
       alignment = "center",
       externalLink = "",
       borderRadius,
@@ -663,22 +679,26 @@ export class EmailRenderer {
     const { next } = options || {};
     const isNextSpacer = next?.type === "spacer";
 
+    const pixels = Number(String(width).replace(/px$/, ""));
+    const imageWidth =
+      Number.isFinite(pixels) && pixels > 0 ? Math.round(pixels) : undefined;
     const mainImage = (
       <Img
-        alt={alt || title || "Image"}
+        alt={alt ?? undefined}
+        width={imageWidth}
         src={src}
         style={{
-          height,
-          width,
+          height: "auto",
+          width: imageWidth ? `${imageWidth}px` : width,
           maxWidth: "100%",
           outline: "none",
           textDecoration: "none",
           borderStyle: "solid",
-          borderRadius: `${borderRadius}px`,
+          borderRadius: `${parseFloat(borderRadius) || 0}px`,
           borderColor,
-          borderWidth: `${borderWidth}px`,
+          borderWidth: `${parseFloat(borderWidth) || 0}px`,
         }}
-        title={title || alt || "Image"}
+        title={title ?? undefined}
       />
     );
 

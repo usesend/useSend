@@ -70,6 +70,26 @@ function getContext() {
 }
 
 describe("campaign state errors", () => {
+  it("rejects elapsed dates and keeps explicit Send Now available", async () => {
+    mockDb.teamUser.findFirst.mockResolvedValue({ team: { id: 10 } });
+    mockDb.campaign.findUnique.mockResolvedValue({ id: "camp", teamId: 10 });
+    const caller = createCaller(getContext());
+    await expect(
+      caller.scheduleCampaign({
+        campaignId: "camp",
+        scheduledAt: new Date(0),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(campaignService.scheduleCampaign).not.toHaveBeenCalled();
+    vi.mocked(campaignService.scheduleCampaign).mockResolvedValue({ ok: true });
+    await caller.scheduleCampaign({ campaignId: "camp" });
+    expect(campaignService.scheduleCampaign).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scheduledAt: undefined,
+      }),
+    );
+  });
+
   it.each(["scheduleCampaign", "resumeCampaign", "pauseCampaign"] as const)(
     "returns BAD_REQUEST and the service message for %s",
     async (action) => {
@@ -169,6 +189,24 @@ describe("campaignRouter.updateCampaign authorization", () => {
     mockDb.campaign.create.mockResolvedValue({
       id: "camp_copy",
       teamId: 10,
+    });
+  });
+
+  it("clears the preview and preserves multiple reply addresses without changing the body", async () => {
+    const replyTo = ['"Doe, Jane" <jane@example.com>', "support@example.com"];
+    await createCaller(getContext()).updateCampaign({
+      campaignId: "camp_1",
+      previewText: null,
+      replyTo,
+    });
+    expect(mockDb.campaign.update).toHaveBeenCalledWith({
+      where: { id: "camp_1", teamId: 10 },
+      data: expect.objectContaining({
+        previewText: null,
+        replyTo,
+        content: undefined,
+        html: undefined,
+      }),
     });
   });
 
