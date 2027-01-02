@@ -450,6 +450,38 @@ describe("mapped uploads and multi-block drag", () => {
     },
   );
 
+  it.each([
+    { reverse: false, redo: false },
+    { reverse: true, redo: false },
+    { reverse: false, redo: true },
+    { reverse: true, redo: true },
+  ])(
+    "keeps sibling order inside text through undo (reverse: $reverse, redo: $redo)",
+    async ({ reverse, redo }) => {
+      editor.commands.setContent("<p>ABC</p>");
+      const first = pendingUpload();
+      const second = pendingUpload();
+      startImageUpload(editor.view, 2, file, () => first.promise);
+      startImageUpload(editor.view, 2, file, () => second.promise);
+      const [done, pending] = reverse ? [second, first] : [first, second];
+      const a = "https://example.com/a";
+      const b = "https://example.com/b";
+      done.resolve(reverse ? b : a);
+      await done.promise;
+      expect(order()).toEqual(["A", reverse ? b : a, "BC"]);
+      expect(editor.commands.undo()).toBe(true);
+      expect(order()).toEqual(["ABC"]);
+      if (redo) expect(editor.commands.redo()).toBe(true);
+      expect(revoke).toHaveBeenCalledOnce();
+      pending.resolve(reverse ? a : b);
+      await pending.promise;
+      expect(order()).toEqual(
+        redo ? ["A", a, b, "BC"] : ["A", reverse ? a : b, "BC"],
+      );
+      expect(revoke).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it.each(["", "<p>B</p>"])(
     "keeps the pending upload when a button replaces the empty line before %s",
     async (tail) => {

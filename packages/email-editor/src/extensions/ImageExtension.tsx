@@ -30,6 +30,57 @@ function findSlot(set: DecorationSet, id: number) {
 type UploadAction =
   { add: Decoration } | { remove: number; position?: number; image?: Node };
 
+// History retains the image node, but not the upload transaction's metadata.
+// Remember only relative positions and IDs, never files, URLs or widget DOM.
+type UploadCompletion = {
+  id: number;
+  peers: Set<number>;
+  offset: number;
+  oldSize: number;
+  newSize: number;
+};
+const completions = new WeakMap<Node, UploadCompletion>();
+
+function siblingPosition(tr: Transaction, slot: Decoration) {
+  let pos = slot.from;
+  let matched = false;
+  for (const [i, step] of tr.steps.entries()) {
+    if (step instanceof ReplaceStep) {
+      const removed = tr.docs[i]!.slice(step.from, step.to);
+      let restored: number | undefined;
+      for (const [slice, undo] of [
+        [removed, true],
+        [step.slice, false],
+      ] as const) {
+        slice.content.forEach((node, offset) => {
+          const completion = completions.get(node);
+          if (!completion?.peers.has(slot.spec.id)) return;
+          // Moving a larger block containing this image is a separate edit.
+          if (
+            slice.size !== completion.newSize ||
+            (undo ? step.slice : removed).size !== completion.oldSize
+          )
+            return;
+          const imagePos = step.from + offset - slice.openStart;
+          const before = step.from + completion.offset;
+          const after =
+            slot.spec.id < completion.id ? imagePos : imagePos + node.nodeSize;
+          if (pos === (undo ? after : before)) restored = undo ? before : after;
+        });
+      }
+      if (restored !== undefined) {
+        pos = restored;
+        matched = true;
+        continue;
+      }
+    }
+    const result = tr.mapping.maps[i]!.mapResult(pos, -1);
+    if (result.deletedAcross) return;
+    pos = result.pos;
+  }
+  if (matched) return pos;
+}
+
 // Moves and their inverses delete a slice and insert it at another position.
 // A copy can share node identity, so only consider the newly inserted slice
 // and match the widget's offset within it.
@@ -112,11 +163,21 @@ function mapUploads(
   // Keep concurrent uploads in insertion order, regardless of completion order.
   const peers = action?.image ? set.find(action.position, action.position) : [];
   set = set.remove([...peers]);
-  const mapped = set.map(tr.mapping, tr.doc);
+  let mapped = set.map(tr.mapping, tr.doc);
   const restored: Decoration[] = [];
   if (action?.image && peers.length) {
     tr.doc.descendants((node, pos) => {
       if (node !== action.image) return;
+      const step = tr.steps[0];
+      if (step instanceof ReplaceStep) {
+        completions.set(node, {
+          id: action.remove,
+          peers: new Set(peers.map((peer) => peer.spec.id)),
+          offset: action.position! - step.from,
+          oldSize: step.to - step.from,
+          newSize: step.slice.size,
+        });
+      }
       for (const { spec } of peers) {
         const side = spec.id < action.remove ? pos : pos + node.nodeSize;
         restored.push(Decoration.widget(side, spec.dom, spec));
@@ -124,8 +185,16 @@ function mapUploads(
     });
   }
 
-  for (const { from, spec } of set.find()) {
-    if (findSlot(mapped, spec.id)) continue;
+  for (const slot of set.find()) {
+    const { from, spec } = slot;
+    const current = findSlot(mapped, spec.id);
+    const sibling = history ? siblingPosition(tr, slot) : undefined;
+    if (sibling != null) {
+      if (current) mapped = mapped.remove([current]);
+      restored.push(Decoration.widget(sibling, spec.dom, spec));
+      continue;
+    }
+    if (current) continue;
     // A left-associated widget disappears even when Backspace ends exactly
     // at its position. Only deleting across the slot should cancel it.
     const result = tr.mapping.mapResult(from, -1);
