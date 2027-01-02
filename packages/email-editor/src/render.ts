@@ -106,18 +106,23 @@ export async function renderEmailDocument(
     if (byteLength(html) > maxRenderedBytes)
       return failure("LIMIT_EXCEEDED", "Reduce the size of this email.");
     const text = ctx.explicitText ?? tools.toText(html);
+    const inert = review && ctx.purpose !== "preflight";
+    const outputHtml = inert ? html.replaceAll(sentinel, "#") : html;
     const data = {
       html,
       text,
       subject,
       previewText,
-      byteSize: byteLength(html),
+      byteSize: byteLength(outputHtml),
     };
     const summary = checks.finish(data, profile);
-    if (review && ctx.purpose !== "preflight") {
-      data.html = html.replaceAll(sentinel, "#");
+    if (inert) {
+      data.html = outputHtml;
       data.text = text.replaceAll(sentinel, "#");
-      data.byteSize = byteLength(data.html);
+      data.subject = subject.replaceAll(sentinel, "#");
+      data.previewText = previewText?.replaceAll(sentinel, "#") ?? null;
+      for (const destination of summary.destinations)
+        if (destination.href === sentinel) destination.href = "#";
     }
     return {
       ok: true as const,

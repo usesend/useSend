@@ -4,6 +4,7 @@ import {
   type Context,
 } from "@usesend/email-editor/src/render";
 import { parseStoredSource } from "@usesend/email-editor/src/document/validate";
+import { remintBlockIds } from "@usesend/email-editor/src/document/ids";
 import {
   replaceTokens,
   unsubscribeKey,
@@ -15,6 +16,16 @@ import { UnsendApiError } from "~/server/public-api/api-error";
 type EditorContent = string | Record<string, unknown>;
 type Variables = Record<string, string | null | undefined>;
 export type { ReadableSource };
+
+// Keep the exact source for classic and recovery copies. Versioned blocks
+// belong to the new draft; the derived HTML contains no block IDs.
+export function duplicateEmailContent(content: string | null) {
+  if (!content) return content;
+  const parsed = parseStoredSource({ content });
+  return parsed.status === "ready" && parsed.source.sourceKind === "visual"
+    ? JSON.stringify(remintBlockIds(parsed.source))
+    : content;
+}
 
 export function readEmailSource(stored: {
   content?: string | null;

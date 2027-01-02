@@ -172,10 +172,14 @@ export function createChecks(ctx: Context) {
     }
   }
   function link(href: string, id: Id | null, webOnly = false, image = false) {
-    if (
-      !safeUrl(href, webOnly) &&
-      !(ctx.purpose === "cache" && href.includes("{{"))
-    ) {
+    // A template can pin a full destination or a component of a safe URL.
+    // Never make a dangerous scheme clickable just because it contains a token.
+    const placeholder =
+      ctx.purpose === "cache" &&
+      href.includes("{{") &&
+      (/^\{\{[^{}]+\}\}$/.test(href) ||
+        safeUrl(href.replace(/\{\{[^{}]+\}\}/g, "value"), webOnly));
+    if (!safeUrl(href, webOnly) && !placeholder) {
       add(
         image ? "images" : "links",
         image

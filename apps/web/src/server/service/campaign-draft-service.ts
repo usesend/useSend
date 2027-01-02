@@ -7,7 +7,10 @@ import {
   lockCampaignAudience,
 } from "~/server/service/campaign-service";
 import { validateDomainFromEmail } from "~/server/service/domain-service";
-import { renderEmailContent } from "~/server/service/email-render-service";
+import {
+  duplicateEmailContent,
+  renderEmailContent,
+} from "~/server/service/email-render-service";
 import { reviewHoldFor } from "~/server/service/guard-service";
 import { isStorageConfigured } from "~/server/service/storage-service";
 
@@ -243,7 +246,7 @@ export async function duplicateCampaign(teamId: number, campaignId: string) {
       bcc: campaign.bcc,
       subject: campaign.subject,
       previewText: campaign.previewText,
-      content: campaign.content,
+      content: duplicateEmailContent(campaign.content),
       html: campaign.html,
       teamId,
       domainId: campaign.domainId,

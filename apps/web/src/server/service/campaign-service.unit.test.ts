@@ -55,6 +55,7 @@ const { mockDb, mockTx, mockUpdateContactSubscription } = vi.hoisted(() => {
       },
       campaign: {
         findUnique: vi.fn(),
+        create: vi.fn(),
         update: vi.fn(),
         updateMany: vi.fn(),
       },
@@ -175,6 +176,7 @@ vi.mock("~/server/logger/log", () => ({
 
 import {
   CampaignBatchService,
+  createCampaignFromApi,
   recordCampaignContactFailure,
   adminReleaseCampaign,
   campaignOnHoldEmail,
@@ -438,6 +440,35 @@ describe("CampaignBatchService", () => {
         expect.objectContaining({ jobId: "campaign-batch-campaign_1" }),
       );
     });
+  });
+});
+
+describe("createCampaignFromApi", () => {
+  it("does not accept a discarded HTML link when the JSON body has none", async () => {
+    mockDb.contactBook.findUnique.mockResolvedValue({ id: "book_1" });
+    await expect(
+      createCampaignFromApi({
+        teamId: 7,
+        name: "Test",
+        subject: "Hi",
+        from: "me@example.com",
+        contactBookId: "book_1",
+        html: '<a href="{{usesend_unsubscribe_url}}">Stop</a>',
+        content: JSON.stringify({
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "Only this is sent" }],
+            },
+          ],
+        }),
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringContaining("unsubscribe"),
+    });
+    expect(mockDb.campaign.create).not.toHaveBeenCalled();
   });
 });
 
