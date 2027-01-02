@@ -172,6 +172,36 @@ describe("draft recovery", () => {
       "visual",
     );
   });
+
+  it("retains valid images and the exact source when repairing local previews", () => {
+    const hosted = {
+      type: "image",
+      attrs: { src: "https://example.com/image", alt: "" },
+    };
+    const broken = {
+      type: "image",
+      attrs: { src: "blob:expired", isUploading: true },
+    };
+    const original = JSON.stringify(
+      { type: "doc", content: [paragraph("A"), broken, hosted] },
+      null,
+      2,
+    );
+    const draft = readDraft(original);
+    expect(draft).toEqual({
+      kind: "visual",
+      original,
+      content: {
+        type: "doc",
+        content: [paragraph("A"), { type: "paragraph" }, hosted],
+      },
+    });
+    expect(
+      readDraft(
+        JSON.stringify({ type: "doc", content: [broken, { type: "unknown" }] }),
+      ).kind,
+    ).toBe("recovery");
+  });
 });
 
 describe("image edits", () => {
@@ -398,6 +428,64 @@ describe("mapped uploads and multi-block drag", () => {
       ]);
     },
   );
+
+  it.each([true, false])(
+    "keeps a sibling upload across undo of the first completion (reverse: %s)",
+    async (reverse) => {
+      editor.commands.clearContent();
+      const first = pendingUpload();
+      const second = pendingUpload();
+      startImageUpload(editor.view, 1, file, () => first.promise);
+      startImageUpload(editor.view, 1, file, () => second.promise);
+      const [done, remaining] = reverse ? [second, first] : [first, second];
+      done.resolve("https://example.com/done");
+      await done.promise;
+      expect(editor.commands.undo()).toBe(true);
+      expect(revoke).toHaveBeenCalledOnce();
+      remaining.resolve("https://example.com/remaining");
+      await remaining.promise;
+      expect(order()?.filter(Boolean)).toEqual([
+        "https://example.com/remaining",
+      ]);
+    },
+  );
+
+  it.each(["", "<p>B</p>"])(
+    "keeps the pending upload when a button replaces the empty line before %s",
+    async (tail) => {
+      editor.commands.setContent(`<p></p>${tail}`);
+      editor.commands.setTextSelection(1);
+      const pending = pendingUpload();
+      startImageUpload(editor.view, 1, file, () => pending.promise);
+      editor.commands.insertContent("/button");
+      editor.chain().deleteRange({ from: 1, to: 8 }).setButton().run();
+      expect(revoke).not.toHaveBeenCalled();
+      pending.resolve("https://example.com/a");
+      await pending.promise;
+      expect(
+        editor
+          .getJSON()
+          .content?.slice(0, 2)
+          .map((node) => node.type),
+      ).toEqual(["image", "button"]);
+    },
+  );
+
+  it("shows the file rejection reason and allows retry", async () => {
+    const upload = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("File should be less than 10MB"))
+      .mockResolvedValueOnce("https://example.com/retry");
+    startImageUpload(editor.view, 1, file, upload);
+    await Promise.resolve();
+    expect(editor.view.dom.textContent).toContain(
+      "File should be less than 10MB",
+    );
+    editor.view.dom.querySelector<HTMLButtonElement>("button")!.click();
+    await Promise.resolve();
+    expect(order()?.[0]).toBe("https://example.com/retry");
+    expect(revoke).toHaveBeenCalledTimes(2);
+  });
 
   it("releases failed previews and allows removal without mutating the draft", async () => {
     startImageUpload(editor.view, 1, file, async () => {

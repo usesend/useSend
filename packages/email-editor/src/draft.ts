@@ -11,12 +11,25 @@ export function readDraft(content: string | null, html?: string | null) {
     const parsed: JSONContent = JSON.parse(content);
     if (parsed.type !== "doc") throw new Error();
     const doc = mapFooters(parsed, "read");
-    const node = getSchema(extensions({})).nodeFromJSON(doc);
+    const schema = getSchema(extensions({}));
+    const node = schema.nodeFromJSON(doc);
     if (node.childCount) node.check();
-    node.descendants((child) => {
-      if (child.type.name === "image" && /^\s*blob:/i.test(child.attrs.src))
-        throw new Error();
-    });
+    // Older editors persisted local previews. Leave an editable line in
+    // their place and keep the exact source available for recovery.
+    let repaired = false;
+    const replacePreview = (child: JSONContent): JSONContent => {
+      if (child.type === "image" && /^\s*blob:/i.test(child.attrs?.src)) {
+        repaired = true;
+        return { type: "paragraph" };
+      }
+      if (child.content) child.content = child.content.map(replacePreview);
+      return child;
+    };
+    replacePreview(doc);
+    if (repaired) {
+      schema.nodeFromJSON(doc).check();
+      return { kind: "visual", content: doc, original: content } as const;
+    }
     return {
       kind: "visual",
       content: node.childCount ? doc : undefined,

@@ -3,7 +3,10 @@
 import { api } from "~/trpc/react";
 import { Spinner } from "@usesend/ui/src/spinner";
 import { readDraft, serializeDraft } from "@usesend/email-editor/src/draft";
-import { DraftRecovery } from "~/components/email-editor/DraftRecovery";
+import {
+  DraftRecovery,
+  ImageRecovery,
+} from "~/components/email-editor/DraftRecovery";
 import { Input } from "@usesend/ui/src/input";
 import { Editor } from "@usesend/email-editor";
 import { use, useMemo, useState } from "react";
@@ -93,6 +96,9 @@ function CampaignEditor({
   const utils = api.useUtils();
 
   const [draft] = useState(() => readDraft(campaign.content, campaign.html));
+  const [needsRepair, setNeedsRepair] = useState(
+    draft.kind === "visual" && !!draft.original,
+  );
   const [isSaving, setIsSaving] = useState(false);
   const [name, setName] = useState(campaign.name);
   const [subject, setSubject] = useState(campaign.subject);
@@ -104,7 +110,8 @@ function CampaignEditor({
   );
 
   const updateCampaignMutation = api.campaign.updateCampaign.useMutation({
-    onSuccess: () => {
+    onSuccess: (_, input) => {
+      if (input.content !== undefined) setNeedsRepair(false);
       utils.campaign.getCampaign.invalidate();
       setIsSaving(false);
     },
@@ -207,6 +214,7 @@ function CampaignEditor({
             </div>
 
             {draft.kind !== "recovery" &&
+              !needsRepair &&
               canScheduleCampaign(campaign.status) && (
                 <ScheduleCampaign
                   campaign={campaign}
@@ -473,23 +481,25 @@ function CampaignEditor({
             This campaign was created via the API and is read-only here.
           </p>
         ) : (
-          <div className=" rounded-lg bg-gray-50 w-[700px] mx-auto p-10">
-            <div className="w-[600px] mx-auto">
-              <Editor
-                key={`campaign:${campaign.teamId}:${campaign.id}`}
-                initialContent={draft.content}
-                onUpdate={(content) => {
-                  setIsSaving(true);
-                  deboucedUpdateCampaign(serializeDraft(content.getJSON()));
-                }}
-                variables={editorVariables}
-                variableSuggestionsHelperText={variableSuggestionsHelperText}
-                uploadImage={
-                  campaign.imageUploadSupported ? handleFileChange : undefined
-                }
-              />
+          <ImageRecovery original={draft.original}>
+            <div className=" rounded-lg bg-gray-50 w-[700px] mx-auto p-10">
+              <div className="w-[600px] mx-auto">
+                <Editor
+                  key={`campaign:${campaign.teamId}:${campaign.id}`}
+                  initialContent={draft.content}
+                  onUpdate={(content) => {
+                    setIsSaving(true);
+                    deboucedUpdateCampaign(serializeDraft(content.getJSON()));
+                  }}
+                  variables={editorVariables}
+                  variableSuggestionsHelperText={variableSuggestionsHelperText}
+                  uploadImage={
+                    campaign.imageUploadSupported ? handleFileChange : undefined
+                  }
+                />
+              </div>
             </div>
-          </div>
+          </ImageRecovery>
         )}
       </div>
     </div>

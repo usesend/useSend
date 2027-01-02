@@ -5,6 +5,7 @@ import { readDraft, serializeDraft } from "@usesend/email-editor/src/draft";
 import {
   DraftDownload,
   DraftRecovery,
+  ImageRecovery,
 } from "~/components/email-editor/DraftRecovery";
 import { Spinner } from "@usesend/ui/src/spinner";
 import { Input } from "@usesend/ui/src/input";
@@ -291,23 +292,27 @@ function DoubleOptInEditor({
         )}
         <div className="rounded-lg bg-gray-50 w-full sm:w-[700px] mx-auto p-4 sm:p-10">
           <div className="w-full sm:w-[600px] mx-auto">
-            <Editor
-              initialContent={draft.content}
-              onUpdate={(content) => {
-                const serializedContent = serializeDraft(content.getJSON());
+            <ImageRecovery
+              original={draft.kind === "visual" ? draft.original : undefined}
+            >
+              <Editor
+                initialContent={draft.content}
+                onUpdate={(content) => {
+                  const serializedContent = serializeDraft(content.getJSON());
 
-                if (!hasDoubleOptInUrlPlaceholder(serializedContent)) {
-                  debouncedUpdateContent.cancel();
-                  setIncomplete(serializedContent);
-                  return;
-                }
+                  if (!hasDoubleOptInUrlPlaceholder(serializedContent)) {
+                    debouncedUpdateContent.cancel();
+                    setIncomplete(serializedContent);
+                    return;
+                  }
 
-                setIncomplete(null);
-                setIsSaving(true);
-                debouncedUpdateContent(serializedContent);
-              }}
-              variables={DOUBLE_OPT_IN_EDITOR_VARIABLES}
-            />
+                  setIncomplete(null);
+                  setIsSaving(true);
+                  debouncedUpdateContent(serializedContent);
+                }}
+                variables={DOUBLE_OPT_IN_EDITOR_VARIABLES}
+              />
+            </ImageRecovery>
           </div>
         </div>
       </div>

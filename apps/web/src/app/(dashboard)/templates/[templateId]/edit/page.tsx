@@ -5,7 +5,10 @@ import { Spinner } from "@usesend/ui/src/spinner";
 import { Input } from "@usesend/ui/src/input";
 import { Editor } from "@usesend/email-editor";
 import { readDraft, serializeDraft } from "@usesend/email-editor/src/draft";
-import { DraftRecovery } from "~/components/email-editor/DraftRecovery";
+import {
+  DraftRecovery,
+  ImageRecovery,
+} from "~/components/email-editor/DraftRecovery";
 import { useState } from "react";
 import { Template } from "@prisma/client";
 import { toast } from "@usesend/ui/src/toaster";
@@ -208,17 +211,19 @@ function TemplateEditor({
                 </pre>
               </div>
             ) : (
-              <Editor
-                initialContent={draft.content}
-                onUpdate={(content) => {
-                  setIsSaving(true);
-                  deboucedUpdateTemplate(serializeDraft(content.getJSON()));
-                }}
-                variables={["email", "firstName", "lastName"]}
-                uploadImage={
-                  template.imageUploadSupported ? handleFileChange : undefined
-                }
-              />
+              <ImageRecovery original={draft.original}>
+                <Editor
+                  initialContent={draft.content}
+                  onUpdate={(content) => {
+                    setIsSaving(true);
+                    deboucedUpdateTemplate(serializeDraft(content.getJSON()));
+                  }}
+                  variables={["email", "firstName", "lastName"]}
+                  uploadImage={
+                    template.imageUploadSupported ? handleFileChange : undefined
+                  }
+                />
+              </ImageRecovery>
             )}
           </div>
         </div>

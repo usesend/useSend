@@ -1,3 +1,40 @@
+import { useState, type ReactNode } from "react";
+
+export function ImageRecovery({
+  original,
+  children,
+}: {
+  original?: string;
+  children: ReactNode;
+}) {
+  const [editing, setEditing] = useState(false);
+  if (!original) return children;
+  return (
+    <>
+      <div
+        role="alert"
+        className="mx-auto mb-4 max-w-[700px] rounded-lg border p-4 text-sm"
+      >
+        <p className="mb-2">
+          Some images are no longer available. Reinsert them on the blank lines.
+          Saving your edits will replace the original draft.
+        </p>
+        <DraftDownload source={original} />
+        {!editing && (
+          <button
+            type="button"
+            className="ml-4 underline"
+            onClick={() => setEditing(true)}
+          >
+            Edit without broken images
+          </button>
+        )}
+      </div>
+      {editing && children}
+    </>
+  );
+}
+
 export function DraftDownload({ source }: { source: string }) {
   return (
     <button

@@ -1,8 +1,14 @@
 import { ReactNodeViewRenderer } from "@tiptap/react";
 import TipTapImage from "@tiptap/extension-image";
-import { PluginKey, Plugin, Transaction } from "@tiptap/pm/state";
+import {
+  AllSelection,
+  EditorState,
+  PluginKey,
+  Plugin,
+  Transaction,
+} from "@tiptap/pm/state";
 import type { Node } from "@tiptap/pm/model";
-import { isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, EditorView } from "@tiptap/pm/view";
 import { toast } from "@usesend/ui/src/toaster";
@@ -55,7 +61,25 @@ function movedPosition(tr: Transaction, from: number) {
   }
 }
 
-function mapUploads(tr: Transaction, set: DecorationSet) {
+// TipTap widens a block insertion on an empty line to replace the paragraph.
+// This can cover the entire document without being a draft reset.
+function replacesEmptyLine(doc: Node, step: ReplaceStep) {
+  const line = doc.nodeAt(step.from);
+  const blocks = step.slice.content;
+  return (
+    line?.isTextblock &&
+    !line.content.size &&
+    step.to === step.from + line.nodeSize &&
+    blocks.firstChild?.isBlock &&
+    (blocks.childCount > 1 || !blocks.firstChild.eq(line))
+  );
+}
+
+function mapUploads(
+  tr: Transaction,
+  set: DecorationSet,
+  previous: EditorState
+) {
   const action: UploadAction | undefined = tr.getMeta(uploadKey);
   if (action && "add" in action) return set.add(tr.doc, [action.add]);
   if (action) {
@@ -64,18 +88,24 @@ function mapUploads(tr: Transaction, set: DecorationSet) {
   }
   if (!tr.docChanged || set === DecorationSet.empty) return set;
 
-  // A whole-draft replacement also discards slots at either boundary.
-  // An upload completing in the only empty paragraph can span the same range.
-  if (
-    !action?.image &&
-    tr.steps.some(
-      (step, i) =>
-        step instanceof ReplaceStep &&
-        step.from === 0 &&
-        step.to === tr.docs[i]!.content.size
-    )
-  ) {
-    return DecorationSet.empty;
+  const history = isHistoryTransaction(tr);
+  const reset =
+    previous.selection instanceof AllSelection ||
+    tr.getMeta("preventUpdate") !== undefined;
+  const replacedLines: number[] = [];
+  for (const [i, step] of tr.steps.entries()) {
+    if (!(step instanceof ReplaceStep)) continue;
+    const doc = tr.docs[i]!;
+    if (!reset && replacesEmptyLine(doc, step)) {
+      replacedLines.push(i);
+    } else if (
+      !history &&
+      !action?.image &&
+      step.from === 0 &&
+      step.to === doc.content.size
+    ) {
+      return DecorationSet.empty;
+    }
   }
 
   // Replacing an empty paragraph consumes every widget at that position.
@@ -101,9 +131,19 @@ function mapUploads(tr: Transaction, set: DecorationSet) {
     const result = tr.mapping.mapResult(from, -1);
     let pos: number | undefined = result.pos;
     if (result.deletedAcross) {
-      if (tr.getMeta("uiEvent") !== "drop" && !isHistoryTransaction(tr))
-        continue;
-      pos = movedPosition(tr, from);
+      if (history || tr.getMeta("uiEvent") === "drop") {
+        pos = movedPosition(tr, from);
+      } else {
+        // Preserve the original left association only for line insertions.
+        const replaced = replacedLines.some(
+          (i) =>
+            tr.mapping.maps[i]!.mapResult(
+              tr.mapping.slice(0, i).map(from, -1),
+              -1
+            ).deletedAcross
+        );
+        if (!replaced) continue;
+      }
     }
     if (pos != null) restored.push(Decoration.widget(pos, spec.dom, spec));
   }
@@ -162,14 +202,21 @@ export function startImageUpload(
       if (!src.trim() || /^\s*blob:/i.test(src)) throw new Error();
       const { state } = view;
       const image = state.schema.nodes.image!.create({ src });
-      const tr = state.tr.replaceRangeWith(slot.from, slot.from, image);
+      const tr = closeHistory(state.tr).replaceRangeWith(
+        slot.from,
+        slot.from,
+        image
+      );
       if (!tr.docChanged) throw new Error();
       view.dispatch(
         tr.setMeta(uploadKey, { remove: id, position: slot.from, image })
       );
-    } catch {
+    } catch (error) {
       if (!view.isDestroyed && findSlot(slots(view), id)) {
-        status.textContent = "Upload failed";
+        status.textContent =
+          error instanceof Error && error.message.trim()
+            ? `Upload failed: ${error.message}`
+            : "Upload failed";
         retry.hidden = false;
       }
     } finally {

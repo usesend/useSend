@@ -360,6 +360,46 @@ it.each([EditCampaignPage, EditTemplatePage, DoubleOptInEditorPage])(
   },
 );
 
+it.each([EditCampaignPage, EditTemplatePage, DoubleOptInEditorPage])(
+  "offers a downloadable original before opening a draft with a broken image in $name",
+  async (Page) => {
+    const doc = JSON.parse(DEFAULT_DOUBLE_OPT_IN_CONTENT);
+    doc.content.unshift({
+      type: "image",
+      attrs: { src: "blob:expired", isUploading: true },
+    });
+    const content = JSON.stringify(doc);
+    query.mockReturnValue({
+      data: { ...record, content, doubleOptInContent: content },
+    });
+    await act(async () =>
+      root.render(createElement<{ params: typeof params }>(Page, { params })),
+    );
+    expect(document.querySelector(".ProseMirror")).toBeNull();
+    const repair = Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent === "Edit without broken images",
+    )!;
+    await act(async () => repair.click());
+    expect(document.body.textContent).toContain("Download draft JSON");
+    expect(current().getText()).toContain("Thank you for signing up");
+    expect(JSON.stringify(current().getJSON())).not.toMatch(
+      /blob:|isUploading/,
+    );
+    expect(mutate).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    await act(async () => {
+      current().commands.insertContent("repaired");
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    const data = mutate.mock.calls[0]?.[0];
+    const saved = data.content ?? data.doubleOptInContent;
+    expect(saved).toContain("repaired");
+    expect(saved).not.toMatch(/blob:|isUploading/);
+  },
+);
+
 it("shows HTML-only templates as inert source", async () => {
   query.mockReturnValue({
     data: { ...record, content: null, html: "<b>Source</b>" },
