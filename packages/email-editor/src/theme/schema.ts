@@ -1,22 +1,25 @@
 import { z } from "zod";
 
-export const color = z.string().transform((value, ctx) => {
-  if (/^#[\da-f]{3}$/i.test(value))
-    return value.toLowerCase().replace(/[\da-f]/g, (x) => x + x);
-  if (/^#[\da-f]{6}([\da-f]{2})?$/i.test(value)) return value.toLowerCase();
-  const rgb =
-    /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(0?\.\d+|[01]))?\s*\)$/i.exec(
-      value,
-    );
-  if (rgb) {
-    const bytes = rgb.slice(1, 4).map(Number);
-    if (rgb[4]) bytes.push(Math.round(255 * Number(rgb[4])));
-    if (bytes.every((x) => x <= 255))
-      return "#" + bytes.map((x) => x.toString(16).padStart(2, "0")).join("");
-  }
-  ctx.addIssue({ code: "custom", message: "Invalid color" });
-  return z.NEVER;
-});
+export const color = z
+  .string()
+  .max(64)
+  .transform((value, ctx) => {
+    if (/^#[\da-f]{3}$/i.test(value))
+      return value.toLowerCase().replace(/[\da-f]/g, (x) => x + x);
+    if (/^#[\da-f]{6}([\da-f]{2})?$/i.test(value)) return value.toLowerCase();
+    const rgb =
+      /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(0?\.\d+|[01]))?\s*\)$/i.exec(
+        value,
+      );
+    if (rgb) {
+      const bytes = rgb.slice(1, 4).map(Number);
+      if (rgb[4]) bytes.push(Math.round(255 * Number(rgb[4])));
+      if (bytes.every((x) => x <= 255))
+        return "#" + bytes.map((x) => x.toString(16).padStart(2, "0")).join("");
+    }
+    ctx.addIssue({ code: "custom", message: "Invalid color" });
+    return z.NEVER;
+  });
 export const token = z.enum([
   "brand",
   "heading",
@@ -30,7 +33,9 @@ export const alignment = z.enum(["left", "center", "right"]);
 export const pixels = (min: number, max: number) =>
   z.preprocess(
     (value) =>
-      typeof value === "string" && /^\d+(\.\d+)?(px)?$/.test(value)
+      typeof value === "string" &&
+      value.length <= 16 &&
+      /^\d+(\.\d+)?(px)?$/.test(value)
         ? parseFloat(value)
         : value,
     z.number().finite().min(min).max(max),
@@ -52,9 +57,9 @@ const colors = z
   .strict();
 const logo = z
   .object({
-    light: z.string().max(4096).nullable(),
-    dark: z.string().max(4096).nullable(),
-    alt: z.string(),
+    light: z.string().max(2048).nullable(),
+    dark: z.string().max(2048).nullable(),
+    alt: z.string().max(200),
     width: pixels(16, 320),
   })
   .strict();
@@ -91,8 +96,8 @@ const footer = z
   .object({
     company: z.string().max(200),
     address: z.string().max(500),
-    reason: z.string(),
-    unsubscribeLabel: z.string(),
+    reason: z.string().max(500),
+    unsubscribeLabel: z.string().max(100),
   })
   .strict();
 const layout = z.enum(["styled", "plain"]);

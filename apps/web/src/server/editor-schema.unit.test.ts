@@ -35,6 +35,41 @@ const doc = (...content: unknown[]) => ({
   content,
 });
 describe("versioned editor documents", () => {
+  it("rejects oversized inherited strings on the base theme and overrides", () => {
+    for (const change of [
+      { logo: { ...defaultTheme.logo, alt: "x".repeat(201) } },
+      { logo: { ...defaultTheme.logo, light: "x".repeat(2049) } },
+      { logo: { ...defaultTheme.logo, dark: "x".repeat(2049) } },
+      { footer: { ...defaultTheme.footer, reason: "x".repeat(501) } },
+      { footer: { ...defaultTheme.footer, unsubscribeLabel: "x".repeat(101) } },
+      {
+        colors: { ...defaultTheme.colors, text: `rgb(${" ".repeat(70)}1,2,3)` },
+      },
+    ]) {
+      const source = doc(p);
+      for (const theme of [
+        { base: defaultTheme, overrides: change },
+        { base: { ...defaultTheme, ...change }, overrides: {} },
+      ])
+        expect(
+          visualDocumentSchema.safeParse({ ...source, theme }).success,
+        ).toBe(false);
+    }
+  });
+  it("keeps v2 footers top-level", () => {
+    const nested = {
+      type: "blockquote",
+      attrs: { blockId: newBlockId() },
+      content: [
+        {
+          type: "unsubscribeFooter",
+          attrs: { blockId: newBlockId() },
+          content: [p],
+        },
+      ],
+    };
+    expect(visualDocumentSchema.safeParse(doc(nested)).success).toBe(false);
+  });
   it("reserves IDs before deterministic backfill without mutating original bytes", () => {
     const expected =
       "blk_" +

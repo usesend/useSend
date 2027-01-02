@@ -5,11 +5,6 @@ import {
 } from "@usesend/email-editor/src/render";
 import { parseStoredSource } from "@usesend/email-editor/src/document/validate";
 import { remintBlockIds } from "@usesend/email-editor/src/document/ids";
-import {
-  replaceTokens,
-  unsubscribeKey,
-} from "@usesend/email-editor/src/document/variables";
-import { inspectHtml } from "@usesend/email-editor/src/render/checks";
 import { addCampaignPreview, toEmailText } from "~/server/utils/email-content";
 import { UnsendApiError } from "~/server/public-api/api-error";
 
@@ -48,6 +43,7 @@ export async function renderSource(
     subject?: string;
     previewText?: string | null;
     variables?: Variables;
+    allowedKeys?: readonly string[];
     actions?: Context["actions"];
     explicitText?: string;
   },
@@ -61,7 +57,7 @@ export async function renderSource(
       subject: params.subject ?? "",
       previewText: params.previewText ?? null,
       values: new Map(entries.map(([k, v]) => [k, v ?? null])),
-      allowedKeys: entries.map(([k]) => k),
+      allowedKeys: params.allowedKeys ?? entries.map(([k]) => k),
       actions: params.actions ?? {},
       explicitText: params.explicitText,
     },
@@ -77,7 +73,14 @@ export async function renderSource(
     const blocker = result.value.checks.errors.find(
       (f) =>
         strict ||
-        ["HEADER_INVALID", "SUBJECT_REQUIRED", "EMPTY_BODY"].includes(f.code),
+        (source.sourceKind === "html" &&
+          (f.check === "links" || f.check === "images")) ||
+        [
+          "HEADER_INVALID",
+          "SUBJECT_REQUIRED",
+          "EMPTY_BODY",
+          "UNSUBSCRIBE_REQUIRED",
+        ].includes(f.code),
     );
     if (blocker)
       throw new UnsendApiError({
@@ -88,35 +91,33 @@ export async function renderSource(
   return result.value;
 }
 
-export function campaignHasUnsubscribePlaceholder(html: string) {
-  const { hasAction, visibleMarker } = inspectHtml(html);
-  return hasAction || visibleMarker;
-}
-export function replaceUnsubscribePlaceholders(html: string, url: string) {
-  return replaceTokens(html, (t) => (unsubscribeKey(t.key) ? url : t.raw));
-}
-
-export async function prepareCampaignSource(input: {
+type CampaignInput = {
   content?: string | null;
   html?: string | null;
   subject?: string;
   previewText?: string | null;
-}) {
+  allowedKeys?: readonly string[];
+};
+
+export async function preflightCampaign(input: CampaignInput) {
   const source = readEmailSource(input);
-  const context = {
+  await renderSource(source, {
     kind: "campaign",
+    purpose: "preflight",
     subject: input.subject,
     previewText: input.previewText,
-  } as const;
-  if (source.sourceKind === "visual" && source.rendererVersion === 2) {
-    await renderSource(source, { ...context, purpose: "preflight" });
-  }
-  const { html } = await renderSource(source, { ...context, purpose: "cache" });
-  if (!campaignHasUnsubscribePlaceholder(html))
-    throw new UnsendApiError({
-      code: "BAD_REQUEST",
-      message: "Campaign must include an unsubscribe link before sending",
-    });
+    allowedKeys: input.allowedKeys,
+  });
+  return source;
+}
+
+export async function prepareCampaignSource(input: CampaignInput) {
+  const source = await preflightCampaign(input);
+  if (source.sourceKind === "html") return source.html;
+  const { html } = await renderSource(source, {
+    kind: "campaign",
+    purpose: "cache",
+  });
   return html;
 }
 

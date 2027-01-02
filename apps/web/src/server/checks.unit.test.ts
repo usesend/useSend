@@ -33,8 +33,50 @@ describe("Checks", () => {
   ])("ignores unusable unsubscribe markup: %s", (html) => {
     expect(inspectHtml(html)).toMatchObject({
       hasAction: false,
-      visibleMarker: false,
     });
+  });
+  it.each([
+    "javascript:alert(1)",
+    "JaVa&#x09;Script:bad",
+    "vbscript:bad",
+    "data:text/html,bad",
+  ])(
+    "blocks static unsafe destinations in raw templates and campaigns: %s",
+    async (href) => {
+      for (const kind of ["template", "campaign"] as const) {
+        const source = readEmailSource({
+          html: `<a href="${href}">Open</a><a href="{{unsend_unsubscribe_url}}">Stop</a>`,
+        });
+        await expect(
+          renderSource(source, {
+            kind,
+            subject: "News",
+            purpose: "delivery",
+            actions: { unsubscribe: "https://example.test/stop" },
+            variables: { unsend_unsubscribe_url: "https://example.test/stop" },
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      }
+    },
+  );
+  it("preserves valid static email links and rejects unquoted dynamic attributes", async () => {
+    const html = `<a href="#details">Details</a><a href="mailto:a@example.test">Email</a><img src="cid:logo" alt="{{name}}"><p>{{name}}</p>`;
+    const params = {
+      kind: "template",
+      subject: "Hi",
+      purpose: "delivery",
+      variables: { name: '" onload="bad' },
+    } as const;
+    const result = await renderSource(readEmailSource({ html }), params);
+    expect(result.html).toBe(
+      html.replaceAll("{{name}}", "&quot; onload=&quot;bad"),
+    );
+    await expect(
+      renderSource(
+        readEmailSource({ html: "<img src='cid:logo' alt={{name}}>" }),
+        params,
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
   it("distinguishes blocking errors, suggestions, decorative images and passes", async () => {
     const source = readEmailSource({

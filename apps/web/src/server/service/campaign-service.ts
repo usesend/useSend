@@ -1,13 +1,11 @@
 import {
   prepareCampaignSource,
-  readEmailSource,
+  preflightCampaign,
   renderSource,
   type ReadableSource,
-  replaceUnsubscribePlaceholders,
 } from "~/server/service/email-render-service";
 import { db } from "../db";
 import { createHash } from "crypto";
-import { addCampaignPreview } from "~/server/utils/email-content";
 import { createUnsubscribeUrl } from "~/server/utils/unsubscribe-link";
 import { isIP } from "node:net";
 import { env } from "~/env";
@@ -40,7 +38,6 @@ import {
 import {
   BUILT_IN_CONTACT_VARIABLES,
   getContactReplacementValue,
-  replaceContactVariables,
 } from "../utils/contact-variable-replacement";
 import { updateContactSubscription } from "./contact-service";
 import {
@@ -67,10 +64,20 @@ function sanitizeAddressList(addresses?: string | string[]) {
     .filter((address) => address.length > 0);
 }
 
+async function campaignVariables(campaign: Campaign) {
+  if (!campaign.contactBookId) return [];
+  const book = await db.contactBook.findUnique({
+    where: { id: campaign.contactBookId, teamId: campaign.teamId },
+    select: { variables: true },
+  });
+  return [...BUILT_IN_CONTACT_VARIABLES, ...(book?.variables ?? [])];
+}
+
 async function prepareCampaignHtml(campaign: Campaign) {
   if (campaign.content || campaign.html) {
+    const allowedKeys = await campaignVariables(campaign);
     try {
-      return await prepareCampaignSource(campaign);
+      return await prepareCampaignSource({ ...campaign, allowedKeys });
     } catch (error) {
       if (error instanceof UnsendApiError) throw error;
       logger.error(
@@ -93,24 +100,6 @@ async function renderCampaignForContact(
   unsubscribeUrl: string,
 ) {
   const { campaign, source, contact, allowedVariables } = job;
-  // Existing raw campaigns retain their original substitution and text policy.
-  if (source.sourceKind === "html") {
-    const body = replaceUnsubscribePlaceholders(source.html, unsubscribeUrl);
-    const preview = campaign.previewText
-      ? replaceContactVariables(campaign.previewText, contact, allowedVariables)
-      : undefined;
-    return {
-      html: addCampaignPreview(
-        replaceContactVariables(body, contact, allowedVariables),
-        preview,
-      ),
-      subject: replaceContactVariables(
-        campaign.subject,
-        contact,
-        allowedVariables,
-      ),
-    };
-  }
   const variables = Object.fromEntries(
     allowedVariables.map((key) => [
       key,
@@ -165,7 +154,7 @@ export async function createCampaignFromApi({
 
   const contactBook = await db.contactBook.findUnique({
     where: { id: contactBookId, teamId },
-    select: { id: true },
+    select: { id: true, variables: true },
   });
 
   if (!contactBook) {
@@ -203,6 +192,7 @@ export async function createCampaignFromApi({
       html,
       subject,
       previewText,
+      allowedKeys: contactBook.variables,
     });
   } catch (error) {
     if (error instanceof UnsendApiError) throw error;
@@ -1550,6 +1540,13 @@ export class CampaignBatchService {
       if (campaign.scheduledAt && campaign.scheduledAt.getTime() > Date.now())
         return;
 
+      // Recheck the winning body before advancing the batch or its cursor.
+      const allowedVariables = await campaignVariables(campaign);
+      const source = await preflightCampaign({
+        ...campaign,
+        allowedKeys: allowedVariables,
+      });
+
       const progress = {
         id: campaignId,
         teamId: campaign.teamId,
@@ -1575,7 +1572,6 @@ export class CampaignBatchService {
         if (count === 0 && !(await canContinueBatch(campaign))) return;
       }
 
-      const source = readEmailSource(campaign);
       const contacts = await getCampaignBatchContacts(
         campaign.contactBookId,
         campaign.lastCursor,
@@ -1588,16 +1584,6 @@ export class CampaignBatchService {
         });
         return;
       }
-
-      const contactBook = await db.contactBook.findUnique({
-        where: { id: campaign.contactBookId },
-        select: { variables: true },
-      });
-
-      const allowedVariables = [
-        ...BUILT_IN_CONTACT_VARIABLES,
-        ...(contactBook?.variables ?? []),
-      ];
 
       // Fetch domain for region and id
       const domain = await db.domain.findUnique({

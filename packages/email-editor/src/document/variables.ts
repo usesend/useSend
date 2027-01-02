@@ -66,6 +66,12 @@ export function bindings(ctx: Context, classic = false) {
     [...ctx.allowedKeys, "firstName", "lastName", "email"].map(keyFor),
   );
   const values = new Map<string, string | null>();
+  // Check the template without inventing replacements for missing data on
+  // an actual contact. The real delivery is validated independently.
+  const sample =
+    ctx.kind === "campaign" &&
+    ctx.values.size === 0 &&
+    (ctx.purpose === "preflight" || ctx.purpose === "preview");
   for (const [key, value] of ctx.values)
     if (transactional || allowed.has(keyFor(key)))
       values.set(keyFor(key), value);
@@ -83,6 +89,7 @@ export function bindings(ctx: Context, classic = false) {
     key: string,
     fallback?: string | null,
     raw = `{{${key}${fallback != null ? `,fallback=${fallback}` : ""}}}`,
+    wholeDestination = false,
   ) {
     if (ctx.purpose === "cache") return raw;
     const normalized = keyFor(key);
@@ -90,9 +97,20 @@ export function bindings(ctx: Context, classic = false) {
     const stored = values.has(exact)
       ? values.get(exact)
       : values.get(normalized);
+    const example =
+      sample && allowed.has(normalized)
+        ? wholeDestination
+          ? "https://example.invalid/"
+          : normalized === "email"
+            ? "reader@example.invalid"
+            : "Reader"
+        : undefined;
     const resolved = protectedKey(key)
       ? (action(key) ?? "")
-      : stored || (fallback ?? (classic && !values.has(normalized) ? raw : ""));
+      : stored ||
+        (fallback ??
+          example ??
+          (classic && !values.has(normalized) ? raw : ""));
     remaining -= resolved.length;
     if (remaining < 0) throw Error("Expansion limit exceeded");
     return resolved;
@@ -105,9 +123,10 @@ export function bindings(ctx: Context, classic = false) {
       return action(s) ?? "";
     if (transactional && values.has(s)) return value(s);
     return replaceTokens(s, (t) => {
-      const replacement = value(t.key, t.fallback, t.raw);
+      const replacement = value(t.key, t.fallback, t.raw, t.raw === s);
       if (t.raw === s) return replacement;
-      if (!replacement || protectedKey(t.key)) return t.raw;
+      if (!replacement || replacement === t.raw || protectedKey(t.key))
+        return t.raw;
       return encodeURIComponent(replacement);
     });
   }

@@ -51,7 +51,7 @@ export function summarizeChecks(findings: Finding[], kind: Context["kind"]) {
 }
 export function inspectHtml(html: string, action?: string) {
   let hasAction = false,
-    visibleMarker = false,
+    unsafeDestination = false,
     readable = false,
     anchor = false;
   const links: string[] = [];
@@ -59,6 +59,17 @@ export function inspectHtml(html: string, action?: string) {
   const hidden: boolean[] = [];
   let inLink = false;
   const parser = new Parser({
+    onattribute(name, value) {
+      // Inspect decoded values, including numeric entities and browser-ignored
+      // whitespace, even on static attributes that needed no substitution.
+      if (
+        ["href", "src", "xlink:href"].includes(name) &&
+        /^(?:javascript|vbscript|data):/i.test(
+          value.trimStart().replace(/[\t\r\n]/g, ""),
+        )
+      )
+        unsafeDestination = true;
+    },
     onopentag(name, a) {
       hidden.push(
         !!hidden[hidden.length - 1] ||
@@ -72,14 +83,17 @@ export function inspectHtml(html: string, action?: string) {
       if (name === "a") {
         inLink = true;
         const href = a.href ?? "";
-        links.push(href);
+        if (a.href !== undefined) links.push(href);
         anchor = action
           ? href === action
           : /^\{\{\s*(?:usesend|unsend)_unsubscribe_url\s*\}\}$/i.test(href);
       }
       if (name === "img") {
         images.push({ alt: a.alt, src: a.src, linked: inLink });
-        if (a.src && !hidden[hidden.length - 1]) readable = true;
+        if (a.src && !hidden[hidden.length - 1]) {
+          readable = true;
+          if (anchor && safeUrl(a.src, true)) hasAction = true;
+        }
       }
     },
     ontext(s) {
@@ -90,8 +104,6 @@ export function inspectHtml(html: string, action?: string) {
         return;
       readable = true;
       if (anchor) hasAction = true;
-      if (/\{\{\s*(?:usesend|unsend)_unsubscribe_url\s*\}\}/i.test(s))
-        visibleMarker = true;
     },
     onclosetag(name) {
       hidden.pop();
@@ -102,7 +114,7 @@ export function inspectHtml(html: string, action?: string) {
     },
   });
   parser.end(html);
-  return { hasAction, visibleMarker, readable, links, images };
+  return { hasAction, unsafeDestination, readable, links, images };
 }
 
 export function createChecks(ctx: Context) {
@@ -239,11 +251,11 @@ export function createChecks(ctx: Context) {
         "block",
         "subject",
       );
-    if (/[\r\n\0]/.test(subject + (previewText ?? "")))
+    if (/[\r\n\0]/.test(subject))
       add(
         "inbox",
         "HEADER_INVALID",
-        "Remove control characters from the subject or preview.",
+        "Remove control characters from the subject.",
       );
     if (!previewText?.trim() && ctx.kind === "campaign")
       add(
@@ -276,15 +288,26 @@ export function createChecks(ctx: Context) {
         "warning",
       );
     if (profile !== "visual") {
-      for (const href of inspection.links) link(href, null);
+      if (profile === "html" && inspection.unsafeDestination)
+        add(
+          "links",
+          "URL_INVALID",
+          "Remove unsafe link or image destinations.",
+        );
+      for (const href of inspection.links) {
+        if (profile === "html" && href.startsWith("#")) continue;
+        link(href, null);
+      }
       for (const image of inspection.images) {
         alt(image.alt, image.linked, null);
+        if (profile === "html" && /^cid:\S+$/i.test(image.src ?? "")) continue;
         link(image.src ?? "", null, true, true);
       }
     }
     const compactText = text.replace(/\s/g, "");
     const survives =
-      inspection.hasAction && (!action || compactText.includes(action));
+      inspection.hasAction &&
+      (action ? compactText.includes(action) : ctx.purpose === "cache");
     if (!survives && ctx.kind === "campaign")
       add(
         "unsubscribe",

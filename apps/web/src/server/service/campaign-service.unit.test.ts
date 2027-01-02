@@ -485,6 +485,7 @@ describe("scheduleCampaign", () => {
       lastCursor: "contact_2",
       updatedAt,
       contactBookId: "book_1",
+      subject: "Hello",
       content: null,
       html: '<p>Hi <a href="{{unsend_unsubscribe_url}}">Unsubscribe</a></p>',
     });
@@ -561,6 +562,17 @@ describe("scheduleCampaign", () => {
   );
 
   it.each([
+    {
+      type: "button",
+      attrs: {
+        text: "{{usesend_unsubscribe_url}}",
+        url: "https://example.test",
+      },
+    },
+    {
+      type: "codeBlock",
+      content: [{ type: "text", text: "{{unsend_unsubscribe_url}}" }],
+    },
     { type: "paragraph", content: [{ type: "text", text: "No link" }] },
     {
       type: "image",
@@ -597,18 +609,14 @@ describe("scheduleCampaign", () => {
       expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
     },
   );
-  it("still schedules HTML with an unsubscribe marker in visible text", async () => {
+  it("requires a real unsubscribe anchor even for raw HTML", async () => {
     const html = "<p>Unsubscribe: {{usesend_unsubscribe_url}}</p>";
     mockDb.campaign.findUnique.mockResolvedValue({
       ...(await mockDb.campaign.findUnique()),
       html,
     });
-    await scheduleCampaign(input);
-    expect(mockTx.campaign.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ status: "SCHEDULED" }),
-      }),
-    );
+    await expect(scheduleCampaign(input)).rejects.toThrow(/unsubscribe/);
+    expect(mockTx.campaign.updateMany).not.toHaveBeenCalled();
   });
 
   it("saves rendered HTML only in the conditional schedule write", async () => {
@@ -619,7 +627,18 @@ describe("scheduleCampaign", () => {
         content: [
           {
             type: "paragraph",
-            content: [{ type: "text", text: "Latest {{usesend_unsubscribe_url}}" }],
+            content: [
+              {
+                type: "text",
+                text: "Latest",
+                marks: [
+                  {
+                    type: "link",
+                    attrs: { href: "{{usesend_unsubscribe_url}}" },
+                  },
+                ],
+              },
+            ],
           },
         ],
       }),
@@ -1291,7 +1310,7 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
       scheduledAt: null,
       batchSize: 500,
       content: null,
-      html: "<p>Hello</p>",
+      html: '<p>Hello</p><a href="{{usesend_unsubscribe_url}}">Stop</a>',
       from: "news@example.com",
       subject: "Hello",
       replyTo: [],
@@ -1317,10 +1336,71 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
     mockQueueEmail.mockResolvedValue(undefined);
   });
 
+  it("rechecks the winning body before starting a scheduled batch", async () => {
+    mockDb.campaign.findUnique.mockResolvedValue({
+      ...(await mockDb.campaign.findUnique()),
+      status: "SCHEDULED",
+      content: JSON.stringify({
+        type: "doc",
+        content: [
+          {
+            type: "codeBlock",
+            content: [{ type: "text", text: "{{usesend_unsubscribe_url}}" }],
+          },
+        ],
+      }),
+    });
+    await expect(
+      capturedBatchHandler.handler({
+        data: { campaignId: "campaign_1", teamId: 7 },
+      }),
+    ).rejects.toThrow(/unsubscribe/);
+    expect(mockDb.campaign.updateMany).not.toHaveBeenCalled();
+    expect(mockDb.contact.findMany).not.toHaveBeenCalled();
+    expect(mockQueueEmail).not.toHaveBeenCalled();
+  });
+
+  it("escapes raw campaign fields and encodes query components before queueing", async () => {
+    mockDb.campaign.findUnique.mockResolvedValue({
+      ...(await mockDb.campaign.findUnique()),
+      html: `<p title='{{firstName}}'>{{firstName}}</p><a href="https://example.test/?recipient={{email}}">Read</a><a href="{{unsend_unsubscribe_url}}">Stop</a>`,
+    });
+    mockDb.contact.findMany.mockResolvedValue([
+      { ...contacts[1], firstName: `'><img src=x>` },
+    ]);
+    await capturedBatchHandler.handler({
+      data: { campaignId: "campaign_1", teamId: 7 },
+    });
+    const { html } = mockDb.email.create.mock.calls[0]![0].data;
+    expect(html).toContain(
+      "title='&#39;&gt;&lt;img src=x&gt;'>&#39;&gt;&lt;img src=x&gt;",
+    );
+    expect(html).toContain("?recipient=contact_2%40example.com");
+    expect(mockQueueEmail).toHaveBeenCalledOnce();
+  });
+
+  it("does not enqueue a raw campaign with an unsafe recipient destination", async () => {
+    mockDb.campaign.findUnique.mockResolvedValue({
+      ...(await mockDb.campaign.findUnique()),
+      html: `<a href="{{firstName}}">Read</a><a href="{{unsend_unsubscribe_url}}">Stop</a>`,
+    });
+    mockDb.contact.findMany.mockResolvedValue([
+      { ...contacts[1], firstName: "javascript:alert(1)" },
+    ]);
+    mockTx.campaignEmail.findUnique.mockResolvedValue({ emailId: "email_2" });
+    await capturedBatchHandler.handler({
+      data: { campaignId: "campaign_1", teamId: 7 },
+    });
+    expect(mockQueueEmail).not.toHaveBeenCalled();
+    expect(mockTx.email.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { latestStatus: "FAILED" } }),
+    );
+  });
+
   it("queues personalized HTML with a hidden preview and no plain-text override", async () => {
     mockDb.campaign.findUnique.mockResolvedValue({
       ...(await mockDb.campaign.findUnique()),
-      previewText: "News for {{firstName}} <img> & more",
+      previewText: "News for {{firstName}}\r\n<img> & more",
       html: '<p>Hello {{firstName}}</p><a href="{{usesend_unsubscribe_url}}">Unsubscribe</a>',
     });
     mockDb.contact.findMany.mockResolvedValue([
@@ -1337,7 +1417,7 @@ describe("campaign batch worker, re-running a batch that failed part-way", () =>
     expect(html).toContain("News for Ada &lt;img&gt; &amp; more");
     expect(html).toContain("</div><p>Hello Ada</p>");
     expect(html).toContain(
-      'href="https://example.test/unsubscribe?id=contact_2-campaign_1&hash=',
+      'href="https://example.test/unsubscribe?id=contact_2-campaign_1&amp;hash=',
     );
     expect(mockQueueEmail).toHaveBeenCalledWith(
       "email_contact_2",

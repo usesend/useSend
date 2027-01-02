@@ -1,4 +1,6 @@
 import { createHash } from "crypto";
+import { defaultTheme } from "@usesend/email-editor/src/theme/tokens";
+import { newBlockId } from "@usesend/email-editor/src/document/ids";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockDb, mockSendEmail, mockLogger, mockValidateDomainFromEmail } =
@@ -187,6 +189,56 @@ describe("double-opt-in-service", () => {
     );
     expect(sendArgs.teamId).toBe(7);
   });
+
+  it.each([1, 2])(
+    "resolves an image-only confirmation anchor in v%i",
+    async (version) => {
+      const content = {
+        type: "doc",
+        ...(version === 2
+          ? {
+              schemaVersion: 2,
+              rendererVersion: 2,
+              sourceKind: "visual",
+              theme: { base: defaultTheme, overrides: {} },
+            }
+          : {}),
+        content: [
+          {
+            type: "image",
+            attrs: {
+              blockId: newBlockId(),
+              src: "https://example.test/confirm.png",
+              alt: "Confirm",
+              externalLink: "{{doubleOptInUrl}}",
+            },
+          },
+        ],
+      };
+      mockDb.contact.findUnique.mockResolvedValue({
+        id: "contact_1",
+        email: "alice@example.com",
+        contactBookId: "book_1",
+        contactBook: {
+          doubleOptInEnabled: true,
+          doubleOptInFrom: "hi@example.com",
+          doubleOptInContent: JSON.stringify(content),
+        },
+      });
+      await sendDoubleOptInConfirmationEmail({
+        contactId: "contact_1",
+        contactBookId: "book_1",
+        teamId: 7,
+      });
+      const { html } = mockSendEmail.mock.calls[0]![0];
+      expect(html).toMatch(
+        /<a [^>]*href="https?:\/\/[^"]*contactId=contact_1[^"]*hash=[a-f0-9]+"/,
+      );
+      expect(html).toContain("https://example.test/confirm.png");
+      expect(html).not.toContain("{{doubleOptInUrl}}");
+      expect(mockLogger.error).not.toHaveBeenCalled();
+    },
+  );
 
   it("never silently substitutes the classic fallback for broken v2 content", async () => {
     mockDb.contact.findUnique.mockResolvedValue({

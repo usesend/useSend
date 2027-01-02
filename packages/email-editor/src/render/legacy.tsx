@@ -745,7 +745,7 @@ export class LegacyRenderer {
         <Column align={alignment}>
           {externalLink ? (
             <a
-              href={externalLink}
+              href={this.destination(externalLink)}
               rel="noopener noreferrer"
               style={{
                 display: "block",

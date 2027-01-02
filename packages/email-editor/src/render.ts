@@ -91,7 +91,9 @@ export async function renderEmailDocument(
     const b = bindings(ctx, profile !== "visual");
     const subject = b.replace(ctx.subject);
     const previewText =
-      ctx.previewText === null ? null : b.replace(ctx.previewText);
+      ctx.previewText === null
+        ? null
+        : b.replace(ctx.previewText).replace(/[\r\n]+/g, " ");
     let html: string;
     if (source.sourceKind === "html") {
       checks.variables(source.html);

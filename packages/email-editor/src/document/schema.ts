@@ -283,7 +283,9 @@ export function validChild(parent: string, type: string, legacy = false) {
       return (
         !inlineTypes.has(type) &&
         !["listItem", "taskItem", "column", "doc"].includes(type) &&
-        (parent === "doc" || !["columns", "unsubscribeFooter"].includes(type))
+        (legacy ||
+          parent === "doc" ||
+          !["columns", "unsubscribeFooter"].includes(type))
       );
     default:
       return false;

@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import { newBlockId } from "@usesend/email-editor/src/document/ids";
 import { visualDocumentSchema } from "@usesend/email-editor/src/document/schema";
 import { defaultTheme } from "@usesend/email-editor/src/theme/tokens";
-import { renderSource } from "~/server/service/email-render-service";
+import {
+  prepareCampaignSource,
+  renderSource,
+} from "~/server/service/email-render-service";
+import { renderVisual } from "@usesend/email-editor/src/render/visual";
+import { createChecks } from "@usesend/email-editor/src/render/checks";
+import { bindings } from "@usesend/email-editor/src/document/variables";
 import { EmailRenderer } from "@usesend/email-editor/src/renderer";
 
 function block(type: string, attrs: object = {}, content?: unknown[]) {
@@ -30,6 +36,76 @@ const delivery = {
   purpose: "delivery",
 } as const;
 describe("visual renderer", () => {
+  it("preflights personalization without storing samples or skipping real recipient checks", async () => {
+    const source = doc(
+      block("button", {
+        text: "Read",
+        url: "https://example.test/?recipient={{email}}&company={{company}}",
+      }),
+      block("button", { text: "Stop", url: "{{usesend_unsubscribe_url}}" }),
+    );
+    const context = {
+      kind: "campaign",
+      subject: "{{firstName}}",
+      allowedKeys: ["company"],
+    } as const;
+    const html = await prepareCampaignSource({
+      ...context,
+      content: JSON.stringify(source),
+    });
+    expect(html).toContain("{{email}}");
+    expect(html).not.toContain("example.invalid");
+    const preview = await renderSource(source, {
+      ...context,
+      purpose: "preview",
+    });
+    expect(preview.checks.errors).toEqual([]);
+    const params = {
+      ...context,
+      purpose: "delivery",
+      actions: { unsubscribe: "https://example.test/off" },
+      variables: { firstName: "Ada", email: "ada@example.com", company: "A&B" },
+    } as const;
+    const sent = await renderSource(source, params);
+    expect(sent.subject).toBe("Ada");
+    expect(sent.html).toContain(
+      "recipient=ada%40example.com&amp;company=A%26B",
+    );
+    await expect(
+      renderSource(source, {
+        ...params,
+        variables: { ...params.variables, firstName: "" },
+      }),
+    ).rejects.toThrow(/subject/);
+    await expect(
+      renderSource(source, { ...context, purpose: "preflight", subject: "  " }),
+    ).rejects.toThrow(/subject/);
+    for (const url of ["javascript:{{email}}", "not-a-url"]) {
+      await expect(
+        renderSource(
+          doc(block("button", { text: "Read", url }), source.content[1]),
+          { ...context, purpose: "preflight" },
+        ),
+      ).rejects.toThrow(/destination/);
+    }
+  });
+  it("stops repeated theme fields before serializing the JSX tree", () => {
+    const source = doc(...Array.from({ length: 1000 }, () => block("logo")));
+    source.theme.overrides.logo = {
+      light: `https://example.test/${"&".repeat(1500)}`,
+      alt: "Logo",
+    };
+    const ctx = {
+      ...delivery,
+      previewText: null,
+      values: new Map(),
+      actions: {},
+      allowedKeys: [],
+    };
+    expect(() =>
+      renderVisual(source, bindings(ctx), createChecks(ctx)),
+    ).toThrow(/Expansion limit/);
+  });
   it.each(["left", "center", "right"])(
     "aligns %s with px borders and an escaped VML fallback",
     async (alignment) => {

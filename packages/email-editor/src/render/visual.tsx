@@ -1,8 +1,13 @@
 import { Fragment, type ReactNode, type CSSProperties } from "react";
 import { Body, Head, Html, Raw, render } from "jsx-email";
-import type { VisualDocument, VisualNode, Mark } from "../document/schema";
+import {
+  byteLength,
+  type VisualDocument,
+  type VisualNode,
+  type Mark,
+} from "../document/schema";
 import type { Id } from "../document/ids";
-import type { Bindings } from "../document/variables";
+import { maxRenderedBytes, type Bindings } from "../document/variables";
 import { columnWidths, fonts, typography } from "../theme/tokens";
 import { resolveTheme } from "../theme/resolve";
 import type { Checks } from "./checks";
@@ -45,17 +50,43 @@ function gap(previous?: VisualNode, next?: VisualNode) {
   }
 }
 export function renderVisual(doc: VisualDocument, b: Bindings, checks: Checks) {
+  // Count each use of inherited fields and resolved values before jsx-email
+  // serializes the tree. The final byte check also covers layout markup.
+  let remaining = maxRenderedBytes;
+  function reserve(
+    value: string,
+    context: "text" | "attribute" | "xml" = "text",
+  ) {
+    remaining -= byteLength(value);
+    for (let i = 0; i < value.length && remaining >= 0; i++) {
+      if (value[i] === "&") remaining -= 4;
+      if (value[i] === "<") remaining -= 3;
+      if (context !== "text" && value[i] === '"') remaining -= 5;
+      if (context === "xml") {
+        if (value[i] === ">") remaining -= 3;
+        if (value[i] === "'") remaining -= 5;
+        if (value[i] === "-") remaining -= 4;
+      }
+    }
+    if (remaining < 0) throw Error("Expansion limit exceeded");
+    return value;
+  }
   const t = resolveTheme(doc.theme.base, doc.theme.overrides);
   const styled = t.layout === "styled";
   const gutter = styled ? t.card.paddingX : typography.mobileGutter;
   const styles = `*{box-sizing:border-box}a{word-break:break-word}.col{vertical-align:top;display:inline-block}@media(max-width:480px){.col{width:100%!important;display:block!important;padding:0 0 16px!important}.col:last-child{padding-bottom:0!important}.card{padding-left:${Math.min(16, gutter)}px!important;padding-right:${Math.min(16, gutter)}px!important}}`;
-  function copy(s: string, id: Id) {
+  function copy(s: string, id: Id, attribute = false) {
     checks.variables(s, id);
-    return b.replace(s);
+    return reserve(b.replace(s), attribute ? "attribute" : "text");
   }
   function link(s: string, id: Id, webOnly = false, image = false) {
     checks.variables(s, id);
-    return checks.link(b.destination(s), id, webOnly, image);
+    return checks.link(
+      reserve(b.destination(s), "attribute"),
+      id,
+      webOnly,
+      image,
+    );
   }
   function mark(part: ReactNode, m: Mark, id: Id): ReactNode {
     switch (m.type) {
@@ -87,7 +118,7 @@ export function renderVisual(doc: VisualDocument, b: Bindings, checks: Checks) {
             target={target ?? undefined}
             rel={rel ?? undefined}
             className={className ?? undefined}
-            title={title ? copy(title, id) : undefined}
+            title={title ? copy(title, id, true) : undefined}
             style={{ color: t.colors.link }}
           >
             {part}
@@ -155,7 +186,7 @@ export function renderVisual(doc: VisualDocument, b: Bindings, checks: Checks) {
             `{{${key}${fallback != null ? `,fallback=${fallback}` : ""}}}`,
             id,
           );
-          content = b.value(key, fallback);
+          content = reserve(b.value(key, fallback));
         } else content = n.type === "text" ? copy(n.text, id) : <br />;
         return (
           n.marks?.reduce<ReactNode>((part, m) => mark(part, m, id), content) ??
@@ -215,7 +246,9 @@ export function renderVisual(doc: VisualDocument, b: Bindings, checks: Checks) {
             }}
           >
             <code>
-              {n.content.map((c) => (c.type === "text" ? c.text : "")).join("")}
+              {n.content
+                .map((c) => (c.type === "text" ? reserve(c.text) : ""))
+                .join("")}
             </code>
           </pre>
         );
@@ -296,7 +329,7 @@ export function renderVisual(doc: VisualDocument, b: Bindings, checks: Checks) {
         const logo = n.type === "logo" ? t.logo : null;
         const src = link(a.src ?? logo?.light ?? "", id, true, true);
         const alt = a.alt ?? logo?.alt;
-        const label = alt != null ? copy(alt, id) : undefined;
+        const label = alt != null ? copy(alt, id, true) : undefined;
         checks.alt(label, !!a.externalLink, id);
         const size =
           n.type === "logo" && n.attrs.size
@@ -307,7 +340,7 @@ export function renderVisual(doc: VisualDocument, b: Bindings, checks: Checks) {
           <img
             src={src}
             alt={label}
-            title={a.title ? copy(a.title, id) : undefined}
+            title={a.title ? copy(a.title, id, true) : undefined}
             width={w}
             style={{
               width: `${w}px`,
@@ -359,13 +392,15 @@ export function renderVisual(doc: VisualDocument, b: Bindings, checks: Checks) {
           textDecoration: "none",
         };
         const arc = Math.min(100, Math.round((200 * borderRadius) / h));
-        const vml = `<v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${xml(href ?? "")}" style="height:${h}px;width:${w}px;v-text-anchor:middle" arcsize="${arc}%" stroke="${borderWidth ? "t" : "f"}" strokeweight="${style.borderWidth}" strokecolor="${style.borderColor}" fillcolor="${style.backgroundColor}"><w:anchorlock/><center style="font:bold 15px Arial;color:${style.color}">${xml(label)}</center></v:roundrect>`;
+        const vml =
+          href &&
+          `<v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${xml(reserve(href, "xml"))}" style="height:${h}px;width:${w}px;v-text-anchor:middle" arcsize="${arc}%" stroke="${borderWidth ? "t" : "f"}" strokeweight="${style.borderWidth}" strokecolor="${style.borderColor}" fillcolor="${style.backgroundColor}"><w:anchorlock/><center style="font:bold 15px Arial;color:${style.color}">${xml(reserve(label, "xml"))}</center></v:roundrect>`;
         return (
           <table {...table} style={{ margin }}>
             <tbody>
               <tr>
                 <td align={alignment} style={{ textAlign: alignment }}>
-                  {href && mso(vml)}
+                  {vml && mso(vml)}
                   {href && <Raw content="<!--[if !mso]><!-->" />}
                   <a style={style} href={href}>
                     {label}
