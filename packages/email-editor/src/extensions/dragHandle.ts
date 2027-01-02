@@ -1,4 +1,5 @@
 import { Extension } from "@tiptap/core";
+import { closeHistory } from "@tiptap/pm/history";
 import {
   NodeSelection,
   Plugin,
@@ -112,7 +113,7 @@ export function dropBlocks(
   const { from, to, slice } = blocks;
   const pos = dropPoint(state.doc, target, slice);
   if (pos === null || (move && pos >= from && pos <= to)) return;
-  const tr = state.tr;
+  const tr = closeHistory(state.tr);
   if (move) {
     if (to > state.doc.content.size || !state.doc.slice(from, to).eq(slice))
       return;

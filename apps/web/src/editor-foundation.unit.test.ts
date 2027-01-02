@@ -304,6 +304,54 @@ describe("mapped uploads and multi-block drag", () => {
     expect(revoke).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps an upload when Backspace removes only the preceding character", async () => {
+    const pending = pendingUpload();
+    editor.commands.setTextSelection(2);
+    startImageUpload(editor.view, 2, file, () => pending.promise);
+    editor.view.dispatch(editor.state.tr.delete(1, 2));
+    expect(revoke).not.toHaveBeenCalled();
+    pending.resolve("https://example.com/a");
+    await pending.promise;
+    expect(order()).toEqual(["https://example.com/a", "B", "C"]);
+    expect(revoke).toHaveBeenCalledOnce();
+  });
+
+  it.each(["move", "delete", "undo"] as const)(
+    "keeps a pending upload between blocks after a sibling image %s",
+    async (operation) => {
+      editor.commands.setContent("<p></p><p>B</p><p>C</p>");
+      const first = pendingUpload();
+      const second = pendingUpload();
+      startImageUpload(editor.view, 1, file, () => first.promise);
+      startImageUpload(editor.view, 1, file, () => second.promise);
+      const a = "https://example.com/a";
+      const b = "https://example.com/b";
+      first.resolve(a);
+      await first.promise;
+      expect(order()).toEqual([a, "B", "C"]);
+      if (operation === "delete") {
+        editor.view.dispatch(editor.state.tr.delete(0, 1));
+      } else {
+        const slice = editor.state.doc.slice(0, 4);
+        editor.view.dispatch(
+          dropBlocks(editor.state, { from: 0, to: 4, slice }, 7, true)!,
+        );
+        expect(order()).toEqual(["C", a, "B"]);
+        if (operation === "undo") expect(editor.commands.undo()).toBe(true);
+      }
+      expect(revoke).toHaveBeenCalledOnce();
+      second.resolve(b);
+      await second.promise;
+      const expected = {
+        move: ["C", a, b, "B"],
+        delete: [b, "B", "C"],
+        undo: [a, b, "B", "C"],
+      };
+      expect(order()).toEqual(expected[operation]);
+      expect(revoke).toHaveBeenCalledTimes(2);
+    },
+  );
+
   it.each([true, false])(
     "orders simultaneous uploads at one insertion point (reverse: %s)",
     async (reverse) => {

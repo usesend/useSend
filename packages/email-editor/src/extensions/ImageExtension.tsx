@@ -3,6 +3,7 @@ import TipTapImage from "@tiptap/extension-image";
 import { PluginKey, Plugin, Transaction } from "@tiptap/pm/state";
 import type { Node } from "@tiptap/pm/model";
 import { isHistoryTransaction } from "@tiptap/pm/history";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet, EditorView } from "@tiptap/pm/view";
 import { toast } from "@usesend/ui/src/toaster";
 import { ResizableImageTemplate } from "../nodes/image-resize";
@@ -27,36 +28,29 @@ type UploadAction =
 // A copy can share node identity, so only consider the newly inserted slice
 // and match the widget's offset within it.
 function movedPosition(tr: Transaction, from: number) {
-  const anchor = tr.before.resolve(from);
-  const changes = tr.mapping.maps.flatMap((map, index) => {
-    const ranges: {
-      index: number;
-      start: number;
-      end: number;
-      size: number;
-    }[] = [];
-    map.forEach((start, end, newStart, newEnd) => {
-      if (start === end || newStart === newEnd) {
-        ranges.push({ index, start, end, size: newEnd - newStart });
-      }
-    });
-    return ranges;
-  });
-  for (const deletion of changes) {
-    if (deletion.size) continue;
-    const pos = tr.mapping.slice(0, deletion.index).map(from);
-    if (pos <= deletion.start || pos >= deletion.end) continue;
-    for (const insertion of changes) {
-      if (insertion.size !== deletion.end - deletion.start) continue;
-      const target = tr.mapping
-        .slice(insertion.index + 1)
-        .mapResult(insertion.start + pos - deletion.start);
+  for (const [i, deletion] of tr.steps.entries()) {
+    if (!(deletion instanceof ReplaceStep) || deletion.slice.size) continue;
+    const pos = tr.mapping.slice(0, i).map(from, -1);
+    if (pos <= deletion.from || pos >= deletion.to) continue;
+    const removed = tr.docs[i]!.slice(deletion.from, deletion.to);
+    for (const [j, insertion] of tr.steps.entries()) {
       if (
-        !target.deleted &&
-        tr.doc.resolve(target.pos).parent === anchor.parent
-      ) {
-        return target.pos;
-      }
+        !(insertion instanceof ReplaceStep) ||
+        insertion.from !== insertion.to
+      )
+        continue;
+      const inserted = insertion.slice;
+      // A widget between blocks has the document as its parent. Match the
+      // actual blocks instead, including when undo inserts before deleting.
+      if (
+        !removed.eq(inserted) ||
+        removed.content.firstChild !== inserted.content.firstChild
+      )
+        continue;
+      const target = tr.mapping
+        .slice(j + 1)
+        .mapResult(insertion.from + pos - deletion.from, -1);
+      if (!target.deletedAcross) return target.pos;
     }
   }
 }
@@ -86,12 +80,18 @@ function mapUploads(tr: Transaction, set: DecorationSet) {
     });
   }
 
-  if (tr.getMeta("uiEvent") === "drop" || isHistoryTransaction(tr)) {
-    for (const { from, spec } of set.find()) {
-      if (findSlot(mapped, spec.id)) continue;
-      const pos = movedPosition(tr, from);
-      if (pos != null) restored.push(Decoration.widget(pos, spec.dom, spec));
+  for (const { from, spec } of set.find()) {
+    if (findSlot(mapped, spec.id)) continue;
+    // A left-associated widget disappears even when Backspace ends exactly
+    // at its position. Only deleting across the slot should cancel it.
+    const result = tr.mapping.mapResult(from, -1);
+    let pos: number | undefined = result.pos;
+    if (result.deletedAcross) {
+      if (tr.getMeta("uiEvent") !== "drop" && !isHistoryTransaction(tr))
+        continue;
+      pos = movedPosition(tr, from);
     }
+    if (pos != null) restored.push(Decoration.widget(pos, spec.dom, spec));
   }
   return mapped.add(tr.doc, restored);
 }
