@@ -1026,7 +1026,29 @@
                       "type": "object",
                       "properties": {
                         "filename": { "type": "string", "minLength": 1 },
-                        "content": { "type": "string", "minLength": 1 }
+                        "content": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Base64-encoded attachment content"
+                        },
+                        "contentId": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*(?:@[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)?$",
+                          "description": "Bare ID for an inline image. Use the same ID in the HTML, for example <img src=\"cid:banner\">. IDs must be unique within an email.",
+                          "example": "banner"
+                        },
+                        "contentType": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+\\/[A-Za-z0-9!#$%&'*+.^_`|~-]+$",
+                          "description": "Inline image media type. Supports PNG, JPEG, GIF and WebP. If omitted, the filename extension must identify the type. Regular attachments use their filename for type inference.",
+                          "example": "image/png"
+                        },
+                        "contentDisposition": {
+                          "type": "string",
+                          "enum": ["inline", "attachment"],
+                          "description": "Inline images require a content ID. The disposition defaults to inline when a content ID is supplied.",
+                          "example": "inline"
+                        }
                       },
                       "required": ["filename", "content"]
                     },
@@ -1152,7 +1174,29 @@
                         "type": "object",
                         "properties": {
                           "filename": { "type": "string", "minLength": 1 },
-                          "content": { "type": "string", "minLength": 1 }
+                          "content": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Base64-encoded attachment content"
+                          },
+                          "contentId": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*(?:@[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*)?$",
+                            "description": "Bare ID for an inline image. Use the same ID in the HTML, for example <img src=\"cid:banner\">. IDs must be unique within an email.",
+                            "example": "banner"
+                          },
+                          "contentType": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+\\/[A-Za-z0-9!#$%&'*+.^_`|~-]+$",
+                            "description": "Inline image media type. Supports PNG, JPEG, GIF and WebP. If omitted, the filename extension must identify the type. Regular attachments use their filename for type inference.",
+                            "example": "image/png"
+                          },
+                          "contentDisposition": {
+                            "type": "string",
+                            "enum": ["inline", "attachment"],
+                            "description": "Inline images require a content ID. The disposition defaults to inline when a content ID is supplied.",
+                            "example": "inline"
+                          }
                         },
                         "required": ["filename", "content"]
                       },
