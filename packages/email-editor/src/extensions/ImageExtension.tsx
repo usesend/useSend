@@ -225,28 +225,44 @@ export function startImageUpload(
   file: File,
   upload: UploadFn
 ) {
+  void reserveImageUpload(view, pos, upload).start(file);
+}
+
+export function reserveImageUpload(
+  view: EditorView,
+  pos: number,
+  upload: UploadFn
+) {
   const id = ++nextId;
   const container = document.createElement("span");
+  container.dataset.imageUpload = "";
   container.className = "inline-flex items-center gap-2 p-2 text-sm";
   const preview = document.createElement("img");
+  preview.hidden = true;
   preview.width = 80;
   preview.alt = "Uploading image";
   const status = document.createElement("span");
   status.setAttribute("role", "status");
+  status.textContent = "Choosing image…";
   const retry = document.createElement("button");
   retry.type = "button";
   retry.textContent = "Retry";
+  retry.hidden = true;
   const remove = document.createElement("button");
   remove.type = "button";
   remove.textContent = "Remove upload";
-  remove.onclick = () =>
-    view.dispatch(view.state.tr.setMeta(uploadKey, { remove: id }));
+  function cancel() {
+    if (!view.isDestroyed && findSlot(slots(view), id))
+      view.dispatch(view.state.tr.setMeta(uploadKey, { remove: id }));
+  }
+  remove.onclick = cancel;
   container.append(preview, status, retry, remove);
 
   let url: string | undefined;
   function release() {
     if (url) URL.revokeObjectURL(url);
     url = undefined;
+    preview.hidden = true;
     preview.removeAttribute("src");
   }
   const widget = Decoration.widget(pos, container, {
@@ -258,12 +274,15 @@ export function startImageUpload(
   });
   view.dispatch(view.state.tr.setMeta(uploadKey, { add: widget }));
 
-  async function run() {
+  async function run(file: File) {
+    if (view.isDestroyed || !findSlot(slots(view), id)) return;
+    retry.onclick = () => void run(file);
     retry.hidden = true;
     status.textContent = "Uploading…";
     try {
       url = URL.createObjectURL(file);
       preview.src = url;
+      preview.hidden = false;
       const src = await upload(file);
       if (view.isDestroyed) return;
       const slot = findSlot(slots(view), id);
@@ -292,12 +311,12 @@ export function startImageUpload(
       release();
     }
   }
-  retry.onclick = run;
-  void run();
+  return { start: run, cancel };
 }
 
 export const ResizableImageExtension = TipTapImage.extend<{
   uploadImage?: UploadFn;
+  onPendingUploadsChange?: (pending: boolean) => void;
 }>({
   addAttributes() {
     return {
@@ -331,6 +350,7 @@ export const ResizableImageExtension = TipTapImage.extend<{
   },
   addProseMirrorPlugins() {
     const upload = this.options.uploadImage;
+    const onPendingUploadsChange = this.options.onPendingUploadsChange;
     return [
       new Plugin<DecorationSet>({
         key: uploadKey,
@@ -355,7 +375,11 @@ export const ResizableImageExtension = TipTapImage.extend<{
         },
         view: () => ({
           update(view, prev) {
-            for (const slot of uploadKey.getState(prev)?.find() ?? []) {
+            const previous = uploadKey.getState(prev)?.find() ?? [];
+            const pending = slots(view).find().length > 0;
+            if (pending !== Boolean(previous.length))
+              onPendingUploadsChange?.(pending);
+            for (const slot of previous) {
               if (!findSlot(slots(view), slot.spec.id)) slot.spec.release();
             }
           },

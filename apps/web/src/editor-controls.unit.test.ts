@@ -4,6 +4,7 @@ import { createRoot, Root } from "react-dom/client";
 import { Editor as TipTapEditor } from "@tiptap/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Editor } from "@usesend/email-editor/src/editor";
+import { startImageUpload } from "@usesend/email-editor/src/extensions/ImageExtension";
 import { LinkEditorPanel } from "@usesend/email-editor/src/components/panels/LinkEditorPanel";
 import { TextEditorPanel } from "@usesend/email-editor/src/components/panels/TextEditorPanel";
 import { TextMenuButton } from "@usesend/email-editor/src/menus/TextMenuButton";
@@ -14,18 +15,19 @@ import DoubleOptInEditorPage from "~/app/(dashboard)/contacts/[contactBookId]/do
 import ScheduleCampaign from "~/app/(dashboard)/campaigns/schedule-campaign";
 import { DEFAULT_DOUBLE_OPT_IN_CONTENT } from "~/lib/constants/double-opt-in";
 
-const { query, mutate, books } = vi.hoisted(() => ({
+const { query, mutate, books, push } = vi.hoisted(() => ({
+  push: vi.fn(),
   query: vi.fn(),
   mutate: vi.fn(),
   books: vi.fn(),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({}) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("next/link", () => ({
   default: ({ children }: React.PropsWithChildren) => children,
 }));
 vi.mock("~/trpc/react", () => {
   const read = { useQuery: query };
-  const edit = { useMutation: () => ({ mutate }) };
+  const edit = { useMutation: () => ({ mutate, mutateAsync: mutate }) };
   return {
     api: {
       useUtils: () => ({}),
@@ -499,6 +501,255 @@ it("warns while opt-in work is incomplete and saves the retained edits once repa
   expect(confirm).toHaveBeenCalledOnce();
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((ok, fail) => {
+    resolve = ok;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+const button = (label: string) =>
+  Array.from(document.querySelectorAll("button")).find(
+    (el) => el.textContent === label,
+  )!;
+
+it.each([true, false])(
+  "guards immediately after opt-in repair until persistence (success: %s)",
+  async (success) => {
+    query.mockReturnValue({ data: { ...record, doubleOptInContent: null } });
+    await act(async () =>
+      root.render(createElement(DoubleOptInEditorPage, { params })),
+    );
+    vi.useFakeTimers();
+    const save = deferred<void>();
+    mutate.mockReturnValueOnce(save.promise);
+    await act(async () => {
+      current().commands.setContent("<p>Retained draft</p>", true);
+    });
+    await act(async () => {
+      current().commands.insertContent(
+        JSON.parse(DEFAULT_DOUBLE_OPT_IN_CONTENT).content[2],
+      );
+    });
+    const sidebar = document.createElement("a");
+    sidebar.href = "/campaigns";
+    document.body.append(sidebar);
+    const navigate = vi.fn((event: MouseEvent) => event.preventDefault());
+    sidebar.addEventListener("click", navigate);
+    expect(mutate).not.toHaveBeenCalled();
+    await act(async () => sidebar.click());
+    expect(navigate).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(mutate.mock.calls[0]?.[0].doubleOptInContent).toContain(
+      "Retained draft",
+    );
+    const unload = () =>
+      window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+    expect(unload()).toBe(false);
+    await act(async () => {
+      if (success) save.resolve();
+      else save.reject(new Error("offline"));
+    });
+    if (success) expect(push).toHaveBeenCalledWith(sidebar.href);
+    else {
+      expect(push).not.toHaveBeenCalled();
+      expect(unload()).toBe(false);
+      await act(async () => button("Save failed. Retry").click());
+      expect(mutate).toHaveBeenCalledTimes(2);
+    }
+    expect(unload()).toBe(true);
+  },
+);
+
+it.each([true, false])(
+  "only flushes valid opt-in edits on a route unmount (repaired: %s)",
+  async (repaired) => {
+    query.mockReturnValue({ data: { ...record, doubleOptInContent: null } });
+    await act(async () =>
+      root.render(createElement(DoubleOptInEditorPage, { params })),
+    );
+    vi.useFakeTimers();
+    await act(async () => {
+      current().commands.setContent("<p>Keep this</p>", true);
+      if (repaired)
+        current().commands.insertContent(
+          JSON.parse(DEFAULT_DOUBLE_OPT_IN_CONTENT).content[2],
+        );
+    });
+    expect(mutate).not.toHaveBeenCalled();
+    await act(async () => root.render(null));
+    expect(mutate).toHaveBeenCalledTimes(repaired ? 1 : 0);
+  },
+);
+
+async function mountCampaign() {
+  query.mockReturnValue({ data: { ...record, status: "DRAFT" } });
+  await act(async () =>
+    root.render(createElement(EditCampaignPage, { params })),
+  );
+  return current();
+}
+
+it("flushes the campaign debounce and awaits the newest body before Send Now", async () => {
+  const editor = await mountCampaign();
+  vi.useFakeTimers();
+  const first = deferred<void>();
+  const second = deferred<void>();
+  mutate.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  await act(async () => {
+    editor.commands.insertContent("latest");
+  });
+  await act(async () => button("Schedule Campaign").click());
+  await act(async () => button("Send Now").click());
+  expect(mutate).not.toHaveBeenCalled();
+  await act(async () => button("Yes").click());
+  expect(button("Yes").disabled).toBe(true);
+  expect(mutate.mock.calls[0]?.[0].content).toContain("latest");
+  await act(async () => {
+    editor.commands.insertContent(" change");
+  });
+  expect(mutate).toHaveBeenCalledOnce();
+  await act(async () => first.resolve());
+  expect(mutate.mock.calls[1]?.[0].content).toContain("latest change");
+  expect(mutate).toHaveBeenCalledTimes(2);
+  await act(async () => second.resolve());
+  expect(mutate.mock.calls[2]?.[0]).toEqual({
+    campaignId: "draft",
+    scheduledAt: undefined,
+  });
+  await act(async () => {
+    vi.advanceTimersByTime(1500);
+  });
+  expect(mutate).toHaveBeenCalledTimes(3);
+});
+
+it("waits for an in-flight autosave and refuses to schedule on failure", async () => {
+  const editor = await mountCampaign();
+  vi.useFakeTimers();
+  const save = deferred<void>();
+  mutate.mockReturnValueOnce(save.promise);
+  await act(async () => {
+    editor.commands.insertContent("important edit");
+  });
+  await act(async () => {
+    vi.advanceTimersByTime(1100);
+  });
+  expect(mutate).toHaveBeenCalledOnce();
+  await act(async () => button("Schedule Campaign").click());
+  await act(async () =>
+    change(
+      document.querySelector<HTMLInputElement>("#scheduledAt")!,
+      "tomorrow 9am",
+    ),
+  );
+  await act(async () => button("Schedule").click());
+  await act(async () => save.reject(new Error("offline")));
+  expect(mutate).toHaveBeenCalledOnce();
+  expect(document.body.textContent).toContain("Couldn’t save");
+  await act(async () => button("Schedule").click());
+  expect(mutate.mock.calls[1]?.[0].content).toContain("important edit");
+  expect(mutate.mock.calls[2]?.[0].scheduledAt).toBeInstanceOf(Date);
+});
+
+it("blocks scheduling while an upload is pending and flushes its hosted URL", async () => {
+  const editor = await mountCampaign();
+  vi.useFakeTimers();
+  Object.assign(URL, {
+    createObjectURL: vi.fn(() => "blob:preview"),
+    revokeObjectURL: vi.fn(),
+  });
+  const upload = deferred<string>();
+  await act(async () => {
+    startImageUpload(
+      editor.view,
+      1,
+      new File(["a"], "a.png"),
+      () => upload.promise,
+    );
+  });
+  expect(button("Schedule Campaign").disabled).toBe(true);
+  expect(document.body.textContent).toContain("pending image uploads");
+  await act(async () => upload.resolve("https://example.com/hosted"));
+  expect(button("Schedule Campaign").disabled).toBe(false);
+  await act(async () => button("Schedule Campaign").click());
+  await act(async () => button("Send Now").click());
+  await act(async () => button("Yes").click());
+  expect(mutate.mock.calls[0]?.[0].content).toContain(
+    "https://example.com/hosted",
+  );
+  expect(mutate.mock.calls[1]?.[0]).toEqual({
+    campaignId: "draft",
+    scheduledAt: undefined,
+  });
+});
+
+it.each(["close", "upload", "timeout"])(
+  "abandons a pending schedule on %s while saving",
+  async (reason) => {
+    const editor = await mountCampaign();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 0, 1, 9));
+    const save = deferred<void>();
+    mutate.mockReturnValueOnce(save.promise);
+    await act(async () => {
+      editor.commands.insertContent("latest");
+    });
+    await act(async () => button("Schedule Campaign").click());
+    await act(async () =>
+      change(
+        document.querySelector<HTMLInputElement>("#scheduledAt")!,
+        "2027-01-01 09:01",
+      ),
+    );
+    await act(async () => button("Schedule").click());
+    expect(mutate).toHaveBeenCalledOnce();
+    await act(async () => {
+      if (reason === "close") {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      } else if (reason === "upload") {
+        Object.assign(URL, {
+          createObjectURL: vi.fn(() => "blob:preview"),
+          revokeObjectURL: vi.fn(),
+        });
+        startImageUpload(
+          editor.view,
+          1,
+          new File(["a"], "a.png"),
+          () => deferred<string>().promise,
+        );
+      } else {
+        vi.advanceTimersByTime(61000);
+      }
+    });
+    await act(async () => save.resolve());
+    expect(mutate).toHaveBeenCalledOnce();
+  },
+);
+
+it("never turns an invalid calendar day into today when picking a time", async () => {
+  vi.setSystemTime(new Date(2027, 0, 1, 8));
+  await act(async () =>
+    root.render(createElement(ScheduleCampaign, { campaign: { id: "draft" } })),
+  );
+  await act(async () => button("Schedule Campaign").click());
+  const input = document.querySelector<HTMLInputElement>("#scheduledAt")!;
+  await act(async () => change(input, "2027-02-29 10:00"));
+  await act(async () => labeled("Open date picker").click());
+  await act(async () => button("2:00 PM").click());
+  expect(input.value).toBe("2027-02-29 10:00");
+  expect(button("Schedule").disabled).toBe(true);
+  expect(mutate).not.toHaveBeenCalled();
+});
+
 it("keeps the chosen day when correcting an invalid clock time", async () => {
   vi.setSystemTime(new Date(2027, 2, 14, 1, 30));
   await act(async () =>
@@ -520,10 +771,6 @@ it("clears a previously valid time on invalid input and requires confirmation fo
   await act(async () =>
     root.render(createElement(ScheduleCampaign, { campaign: { id: "draft" } })),
   );
-  const button = (label: string) =>
-    Array.from(document.querySelectorAll("button")).find(
-      (el) => el.textContent === label,
-    )!;
   await act(async () => button("Schedule Campaign").click());
   const input = document.querySelector<HTMLInputElement>("#scheduledAt")!;
   expect(button("Schedule").disabled).toBe(true);

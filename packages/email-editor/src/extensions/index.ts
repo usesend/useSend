@@ -24,9 +24,11 @@ import { ResizableImageExtension, UploadFn } from "./ImageExtension";
 export function extensions({
   getVariables,
   uploadImage,
+  onPendingUploadsChange,
 }: {
   getVariables?: () => { variables?: string[]; helperText?: string };
   uploadImage?: UploadFn;
+  onPendingUploadsChange?: (pending: boolean) => void;
 }) {
   const extensions = [
     StarterKit.configure({
@@ -85,7 +87,7 @@ export function extensions({
     }),
     UnsubscribeFooterExtension,
     WrappedFooter,
-    ResizableImageExtension.configure({ uploadImage }),
+    ResizableImageExtension.configure({ uploadImage, onPendingUploadsChange }),
   ];
 
   return extensions;

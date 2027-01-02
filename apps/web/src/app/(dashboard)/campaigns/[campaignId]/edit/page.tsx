@@ -9,7 +9,7 @@ import {
 } from "~/components/email-editor/DraftRecovery";
 import { Input } from "@usesend/ui/src/input";
 import { Editor } from "@usesend/email-editor";
-import { use, useMemo, useState } from "react";
+import { use, useMemo, useRef, useState } from "react";
 import { Campaign } from "@prisma/client";
 import {
   Select,
@@ -18,7 +18,7 @@ import {
   SelectTrigger,
 } from "@usesend/ui/src/select";
 import { toast } from "@usesend/ui/src/toaster";
-import { useDebouncedCallback } from "use-debounce";
+import { useDraftSave } from "~/components/email-editor/useDraftSave";
 import { formatDistanceToNow } from "date-fns";
 import {
   Accordion,
@@ -99,7 +99,10 @@ function CampaignEditor({
   const [needsRepair, setNeedsRepair] = useState(
     draft.kind === "visual" && !!draft.original,
   );
-  const [isSaving, setIsSaving] = useState(false);
+  const pendingUploads = useRef(false);
+  const [uploading, setUploading] = useState(false);
+  const metadataWrites = useRef(0);
+  const [savingDetails, setSavingDetails] = useState(false);
   const [name, setName] = useState(campaign.name);
   const [subject, setSubject] = useState(campaign.subject);
   const [from, setFrom] = useState(campaign.from);
@@ -109,29 +112,49 @@ function CampaignEditor({
     campaign.previewText,
   );
 
+  const scope = { id: `campaign:${campaign.id}` };
   const updateCampaignMutation = api.campaign.updateCampaign.useMutation({
-    onSuccess: (_, input) => {
-      if (input.content !== undefined) setNeedsRepair(false);
+    scope,
+    onMutate: () => {
+      metadataWrites.current++;
+      setSavingDetails(true);
+    },
+    onSettled: () => {
+      metadataWrites.current--;
+      setSavingDetails(metadataWrites.current > 0);
+    },
+    onSuccess: () => {
       utils.campaign.getCampaign.invalidate();
-      setIsSaving(false);
+    },
+  });
+  const updateBody = api.campaign.updateCampaign.useMutation({
+    scope,
+    onSuccess: () => {
+      setNeedsRepair(false);
+      utils.campaign.getCampaign.invalidate();
     },
   });
   const getUploadUrl = api.campaign.generateImagePresignedUrl.useMutation();
 
-  function updateEditorContent(content: string) {
-    if (isApiCampaign) {
-      return;
-    }
-    updateCampaignMutation.mutate({
-      campaignId: campaign.id,
-      content,
-    });
-  }
-
-  const deboucedUpdateCampaign = useDebouncedCallback(
-    updateEditorContent,
-    1000,
+  const body = useDraftSave((content) =>
+    updateBody.mutateAsync({ campaignId: campaign.id, content }),
   );
+  const blocked = uploading
+    ? "Finish or remove pending image uploads before scheduling."
+    : savingDetails
+      ? "Saving campaign details…"
+      : undefined;
+
+  async function prepareSchedule() {
+    if (pendingUploads.current || metadataWrites.current) return false;
+    const saved = await body.flush();
+    return (
+      saved &&
+      !body.isDirty() &&
+      !pendingUploads.current &&
+      !metadataWrites.current
+    );
+  }
 
   const handleFileChange = async (file: File) => {
     if (file.size > IMAGE_SIZE_LIMIT) {
@@ -202,15 +225,26 @@ function CampaignEditor({
             }}
           />
           <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2 text-sm text-gray-500">
-              {isSaving ? (
-                <div className="h-2 w-2 bg-yellow-500 rounded-full" />
+            <div className="flex items-center gap-2 whitespace-nowrap text-sm text-gray-500">
+              {body.status === "failed" ? (
+                <button
+                  type="button"
+                  onClick={() => void body.flush()}
+                  className="text-destructive underline"
+                >
+                  Save failed. Retry
+                </button>
+              ) : body.status === "saving" ? (
+                <span role="status">Saving draft…</span>
               ) : (
-                <div className="h-2 w-2 bg-emerald-500 rounded-full" />
+                <>
+                  <div className="h-2 w-2 bg-emerald-500 rounded-full" />
+                  {formatDistanceToNow(campaign.updatedAt) ===
+                  "less than a minute"
+                    ? "just now"
+                    : `${formatDistanceToNow(campaign.updatedAt)} ago`}
+                </>
               )}
-              {formatDistanceToNow(campaign.updatedAt) === "less than a minute"
-                ? "just now"
-                : `${formatDistanceToNow(campaign.updatedAt)} ago`}
             </div>
 
             {draft.kind !== "recovery" &&
@@ -218,6 +252,8 @@ function CampaignEditor({
               canScheduleCampaign(campaign.status) && (
                 <ScheduleCampaign
                   campaign={campaign}
+                  blocked={blocked}
+                  beforeSchedule={prepareSchedule}
                   onScheduled={() => {
                     router.push(`/campaigns/${campaign.id}`);
                   }}
@@ -488,8 +524,11 @@ function CampaignEditor({
                   key={`campaign:${campaign.teamId}:${campaign.id}`}
                   initialContent={draft.content}
                   onUpdate={(content) => {
-                    setIsSaving(true);
-                    deboucedUpdateCampaign(serializeDraft(content.getJSON()));
+                    body.queue(serializeDraft(content.getJSON()));
+                  }}
+                  onPendingUploadsChange={(pending) => {
+                    pendingUploads.current = pending;
+                    setUploading(pending);
                   }}
                   variables={editorVariables}
                   variableSuggestionsHelperText={variableSuggestionsHelperText}

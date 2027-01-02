@@ -254,6 +254,64 @@ describe("mapped uploads and multi-block drag", () => {
         (node: JSONContent) => node.attrs?.src ?? node.content?.[0]?.text,
       );
 
+  async function openPicker(upload: (file: File) => Promise<string>) {
+    const commands = await getSlashCommandSuggestions([], upload).items!({
+      query: "image",
+      editor,
+    });
+    let picker!: HTMLInputElement;
+    vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (
+      this: HTMLInputElement,
+    ) {
+      picker = this;
+    });
+    commands[0].command({ editor, range: { from: 5, to: 11 } });
+    return picker;
+  }
+
+  it("keeps the slash upload on its own line when another image splits AB during file selection", async () => {
+    editor.commands.setContent("<p>AB</p><p>/image</p><p>end</p>");
+    const first = pendingUpload();
+    startImageUpload(editor.view, 2, file, () => first.promise);
+    const second = pendingUpload();
+    const picker = await openPicker(() => second.promise);
+    expect(editor.getText()).not.toContain("/image");
+    first.resolve("https://example.com/first");
+    await first.promise;
+    editor.commands.setTextSelection(1);
+    Object.defineProperty(picker, "files", { value: [file] });
+    picker.dispatchEvent(new Event("change"));
+    second.resolve("https://example.com/second");
+    await second.promise;
+    expect(order()).toEqual([
+      "A",
+      "https://example.com/first",
+      "B",
+      "https://example.com/second",
+      "end",
+    ]);
+    expect(revoke).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["cancel", "destroy", "delete"])(
+    "ignores file selection after picker %s",
+    async (action) => {
+      editor.commands.setContent("<p>AB</p><p>/image</p><p>end</p>");
+      const upload = vi.fn();
+      const picker = await openPicker(upload);
+      if (action === "cancel") picker.dispatchEvent(new Event("cancel"));
+      if (action === "delete")
+        editor.view.dispatch(editor.state.tr.delete(4, 6));
+      if (action === "destroy") editor.destroy();
+      Object.defineProperty(picker, "files", { value: [file] });
+      picker.dispatchEvent(new Event("change"));
+      expect(upload).not.toHaveBeenCalled();
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+      if (!editor.isDestroyed)
+        expect(editor.view.dom.textContent).not.toContain("Remove upload");
+    },
+  );
+
   it("maps the drop after deletion and leaves the source intact on copy", () => {
     editor.commands.setTextSelection({ from: 1, to: 5 });
     const blocks = selectedBlocks(editor.state, 3)!;

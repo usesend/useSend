@@ -13,8 +13,9 @@ import { toast } from "@usesend/ui/src/toaster";
 import { formatDistanceToNow } from "date-fns";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { use, useEffect, useState } from "react";
-import { useDebouncedCallback } from "use-debounce";
+import { use, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useDraftSave } from "~/components/email-editor/useDraftSave";
 import {
   DEFAULT_DOUBLE_OPT_IN_SUBJECT,
   DOUBLE_OPT_IN_EDITOR_VARIABLES,
@@ -79,12 +80,36 @@ function DoubleOptInEditor({
     readDraft(contactBook.doubleOptInContent || DEFAULT_DOUBLE_OPT_IN_CONTENT),
   );
   const [incomplete, setIncomplete] = useState<string | null>(null);
-  const hasIncompleteEdits = incomplete !== null;
+  const router = useRouter();
+  const navigation = useRef(0);
+  const updateContactBook = api.contacts.updateContactBook.useMutation({
+    onSuccess: async () => {
+      await utils.contacts.getContactBookDetails.invalidate({
+        contactBookId: contactBook.id,
+      });
+    },
+  });
+  const body = useDraftSave(
+    (doubleOptInContent) =>
+      updateContactBook.mutateAsync({
+        contactBookId: contactBook.id,
+        doubleOptInContent,
+      }),
+    { flushOnUnmount: true },
+  );
+  useEffect(
+    () => () => {
+      navigation.current++;
+    },
+    [],
+  );
   useEffect(() => {
-    if (!hasIncompleteEdits) return;
+    if (!incomplete && body.status === "saved") return;
     function warn(event: BeforeUnloadEvent) {
+      if (!incomplete && !body.isDirty()) return;
       event.preventDefault();
       event.returnValue = true;
+      if (!incomplete && body.status === "saving") void body.flush();
     }
     // Next.js handles internal links without triggering beforeunload.
     function guardNavigation(event: MouseEvent) {
@@ -109,7 +134,17 @@ function DoubleOptInEditor({
         (link.pathname === location.pathname && link.search === location.search)
       )
         return;
-      if (!window.confirm("Leave and discard unsaved edits?")) {
+      if (!incomplete && !body.isDirty()) return;
+      if (!incomplete && body.status !== "failed") {
+        event.preventDefault();
+        event.stopPropagation();
+        const id = ++navigation.current;
+        const target = link.href;
+        void body.flush().then((saved) => {
+          if (saved && id === navigation.current && !body.isDirty())
+            router.push(target);
+        });
+      } else if (!window.confirm("Leave and discard unsaved edits?")) {
         event.preventDefault();
         event.stopPropagation();
       }
@@ -120,38 +155,11 @@ function DoubleOptInEditor({
       window.removeEventListener("beforeunload", warn);
       document.removeEventListener("click", guardNavigation, true);
     };
-  }, [hasIncompleteEdits]);
+  }, [body, incomplete, router]);
   const [subject, setSubject] = useState(
     contactBook.doubleOptInSubject ?? DEFAULT_DOUBLE_OPT_IN_SUBJECT,
   );
   const [from, setFrom] = useState(contactBook.doubleOptInFrom ?? "");
-  const [isSaving, setIsSaving] = useState(false);
-
-  const updateContactBook = api.contacts.updateContactBook.useMutation({
-    onSuccess: async () => {
-      await utils.contacts.getContactBookDetails.invalidate({
-        contactBookId: contactBook.id,
-      });
-      setIsSaving(false);
-    },
-  });
-
-  function updateContent(contentValue: string) {
-    updateContactBook.mutate(
-      {
-        contactBookId: contactBook.id,
-        doubleOptInContent: contentValue,
-      },
-      {
-        onError: (error) => {
-          toast.error(error.message);
-          setIsSaving(false);
-        },
-      },
-    );
-  }
-
-  const debouncedUpdateContent = useDebouncedCallback(updateContent, 1000);
 
   if (draft.kind === "recovery")
     return <DraftRecovery source={draft.original} />;
@@ -175,13 +183,19 @@ function DoubleOptInEditor({
           <div className="flex items-center gap-2 text-sm text-muted-foreground whitespace-nowrap">
             {incomplete ? (
               <span>Unsaved changes</span>
+            ) : body.status === "failed" ? (
+              <button
+                type="button"
+                className="underline text-destructive"
+                onClick={() => void body.flush()}
+              >
+                Save failed. Retry
+              </button>
+            ) : body.status === "saving" || updateContactBook.isPending ? (
+              <span role="status">Saving changes…</span>
             ) : (
               <>
-                {isSaving ? (
-                  <div className="h-2 w-2 bg-yellow rounded-full" />
-                ) : (
-                  <div className="h-2 w-2 bg-green rounded-full" />
-                )}
+                <div className="h-2 w-2 bg-green rounded-full" />
                 {formatDistanceToNow(contactBook.updatedAt) ===
                 "less than a minute"
                   ? "just now"
@@ -213,7 +227,6 @@ function DoubleOptInEditor({
                   return;
                 }
 
-                setIsSaving(true);
                 updateContactBook.mutate(
                   {
                     contactBookId: contactBook.id,
@@ -222,7 +235,6 @@ function DoubleOptInEditor({
                   {
                     onError: (error) => {
                       toast.error(error.message);
-                      setIsSaving(false);
                       setSubject(
                         contactBook.doubleOptInSubject ??
                           DEFAULT_DOUBLE_OPT_IN_SUBJECT,
@@ -252,7 +264,6 @@ function DoubleOptInEditor({
                   return;
                 }
 
-                setIsSaving(true);
                 updateContactBook.mutate(
                   {
                     contactBookId: contactBook.id,
@@ -261,7 +272,6 @@ function DoubleOptInEditor({
                   {
                     onError: (error) => {
                       toast.error(error.message);
-                      setIsSaving(false);
                       setFrom(contactBook.doubleOptInFrom ?? "");
                     },
                   },
@@ -298,17 +308,17 @@ function DoubleOptInEditor({
               <Editor
                 initialContent={draft.content}
                 onUpdate={(content) => {
+                  navigation.current++;
                   const serializedContent = serializeDraft(content.getJSON());
 
                   if (!hasDoubleOptInUrlPlaceholder(serializedContent)) {
-                    debouncedUpdateContent.cancel();
+                    body.cancelPending();
                     setIncomplete(serializedContent);
                     return;
                   }
 
                   setIncomplete(null);
-                  setIsSaving(true);
-                  debouncedUpdateContent(serializedContent);
+                  body.queue(serializedContent);
                 }}
                 variables={DOUBLE_OPT_IN_EDITOR_VARIABLES}
               />

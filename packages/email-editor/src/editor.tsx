@@ -62,6 +62,7 @@ export type EditorProps = {
   initialContent?: Content;
   variables?: Array<string>;
   uploadImage?: UploadFn;
+  onPendingUploadsChange?: (pending: boolean) => void;
   variableSuggestionsHelperText?: string;
 };
 
@@ -70,6 +71,7 @@ export const Editor: React.FC<EditorProps> = ({
   initialContent,
   variables,
   uploadImage,
+  onPendingUploadsChange,
   variableSuggestionsHelperText,
 }) => {
   const menuContainerRef = useRef(null);
@@ -87,6 +89,7 @@ export const Editor: React.FC<EditorProps> = ({
     extensions: extensions({
       getVariables: () => suggestions.current,
       uploadImage,
+      onPendingUploadsChange,
     }),
     onUpdate: ({ editor }) => {
       onUpdate?.(editor);

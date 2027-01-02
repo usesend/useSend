@@ -186,6 +186,10 @@
   outline: none;
 }
 
+.ProseMirror .is-empty:has([data-image-upload])::before {
+  display: none;
+}
+
 .ProseMirror .is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;

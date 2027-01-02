@@ -28,7 +28,7 @@ import {
   useState,
 } from "react";
 import tippy, { GetReferenceClientRect } from "tippy.js";
-import { startImageUpload, UploadFn } from "./ImageExtension";
+import { reserveImageUpload, UploadFn } from "./ImageExtension";
 
 export interface CommandProps {
   editor: Editor;
@@ -163,16 +163,19 @@ const DEFAULT_SLASH_COMMANDS = (uploadImage?: UploadFn): SlashCommandItem[] => [
     icon: <ImageIcon className="h-4 w-4" />,
     command: ({ editor, range }: CommandProps) => {
       if (uploadImage) {
+        // Consume the command now. Other uploads can move this line while
+        // the native picker is open, so only retain the mapped widget.
+        editor.chain().focus().deleteRange(range).run();
+        const slot = reserveImageUpload(editor.view, range.from, uploadImage);
         const input = document.createElement("input");
         input.type = "file";
         input.accept = "image/*";
         input.onchange = () => {
           const file = input.files?.[0];
-          if (file && !editor.isDestroyed) {
-            editor.chain().focus().deleteRange(range).run();
-            startImageUpload(editor.view, range.from, file, uploadImage);
-          }
+          if (file) void slot.start(file);
+          else slot.cancel();
         };
+        input.oncancel = slot.cancel;
         input.click();
       } else {
         const imageUrl = prompt("Image URL: ") || "";

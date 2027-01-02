@@ -36,7 +36,9 @@ const timeOptions = Array.from({ length: 96 }, (_, index) => {
 export const ScheduleCampaign: React.FC<{
   campaign: Partial<Campaign> & { id: string };
   onScheduled?: () => void;
-}> = ({ campaign, onScheduled }) => {
+  beforeSchedule?: () => Promise<boolean>;
+  blocked?: string;
+}> = ({ campaign, onScheduled, beforeSchedule, blocked }) => {
   const [open, setOpen] = useState(false);
   const [scheduleInput, setScheduleInput] = useState("");
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
@@ -46,6 +48,15 @@ export const ScheduleCampaign: React.FC<{
   const [isConfirmNow, setIsConfirmNow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scheduleMutation = api.campaign.scheduleCampaign.useMutation();
+  const [saving, setSaving] = useState(false);
+  const attempt = useRef(0);
+  const busy = saving || scheduleMutation.isPending;
+  useEffect(
+    () => () => {
+      attempt.current++;
+    },
+    [],
+  );
   const utils = api.useUtils();
   const scheduledAtTimestamp = campaign.scheduledAt
     ? new Date(campaign.scheduledAt).getTime()
@@ -83,8 +94,26 @@ export const ScheduleCampaign: React.FC<{
     return () => window.clearTimeout(timer);
   }, [open, selectedDate, now, valid]);
 
-  const onSchedule = (scheduledAt?: Date) => {
+  const onSchedule = async (scheduledAt?: Date) => {
+    if (blocked || busy) return;
     if (error) setError(null);
+    if (beforeSchedule) {
+      const id = ++attempt.current;
+      setSaving(true);
+      const saved = await beforeSchedule().catch(() => false);
+      if (attempt.current !== id) return;
+      setSaving(false);
+      if (!saved) {
+        setError(
+          "Couldn’t save your latest changes. Check the draft and try again.",
+        );
+        return;
+      }
+      if (scheduledAt && !isFutureSchedule(scheduledAt, Date.now())) {
+        setError("Choose a future date and time.");
+        return;
+      }
+    }
     scheduleMutation.mutate(
       {
         campaignId: campaign.id,
@@ -137,6 +166,10 @@ export const ScheduleCampaign: React.FC<{
   };
 
   const setTimePreserveDate = (minutesFromMidnight: number) => {
+    if (!pickerDay && scheduleInput.trim()) {
+      setError("Choose a valid calendar day before selecting a time.");
+      return;
+    }
     const base = pickerDay ?? new Date();
     const hours = Math.floor(minutesFromMidnight / 60);
     const minutes = minutesFromMidnight % 60;
@@ -149,18 +182,32 @@ export const ScheduleCampaign: React.FC<{
   const dialogContentRef = useRef<HTMLDivElement | null>(null);
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="relative flex items-center gap-2">
+      {!open && blocked && (
+        <span
+          role="status"
+          className="absolute right-0 top-full mt-1 w-max text-sm text-muted-foreground"
+        >
+          {blocked}
+        </span>
+      )}
       <Dialog
         open={open}
         onOpenChange={(_open) => {
           if (_open !== open) {
             setOpen(_open);
-            if (!_open) setError(null);
+            if (!_open) {
+              attempt.current++;
+              setSaving(false);
+              setError(null);
+            }
           }
         }}
       >
         <DialogTrigger asChild>
-          <Button variant="default">Schedule Campaign</Button>
+          <Button variant="default" disabled={!!blocked || busy}>
+            Schedule Campaign
+          </Button>
         </DialogTrigger>
         <DialogContent ref={dialogContentRef}>
           <DialogHeader>
@@ -174,6 +221,7 @@ export const ScheduleCampaign: React.FC<{
               <div className="relative">
                 <Input
                   id="scheduledAt"
+                  disabled={busy}
                   placeholder="e.g., tomorrow 9am, next monday 10:30"
                   value={scheduleInput}
                   onChange={(e) => onScheduleInputChange(e.target.value)}
@@ -184,6 +232,7 @@ export const ScheduleCampaign: React.FC<{
                       type="button"
                       className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
                       aria-label="Open date picker"
+                      disabled={busy}
                     >
                       <CalendarIcon className="h-4 w-4" />
                     </button>
@@ -261,6 +310,11 @@ export const ScheduleCampaign: React.FC<{
               </div>
             </div>
 
+            {(saving || blocked) && (
+              <p role="status" className="text-sm">
+                {blocked ?? "Saving the latest draft…"}
+              </p>
+            )}
             {error && (
               <div className="text-sm text-destructive bg-destructive/10 p-3 rounded-md border border-destructive">
                 {error}
@@ -279,13 +333,14 @@ export const ScheduleCampaign: React.FC<{
                       // Only this confirmation requests immediate delivery.
                       onSchedule();
                     }}
-                    disabled={scheduleMutation.isPending}
+                    disabled={busy || !!blocked}
                   >
                     Yes
                   </Button>
                   <Button
                     size="sm"
                     variant="outline"
+                    disabled={busy}
                     onClick={() => setIsConfirmNow(false)}
                   >
                     Cancel
@@ -298,13 +353,13 @@ export const ScheduleCampaign: React.FC<{
                     onClick={() => {
                       setIsConfirmNow(true);
                     }}
-                    disabled={scheduleMutation.isPending}
+                    disabled={busy || !!blocked}
                   >
                     Send Now
                   </Button>
                   <Button
                     className="w-[130px]"
-                    disabled={!valid || scheduleMutation.isPending}
+                    disabled={!valid || busy || !!blocked}
                     onClick={() => {
                       onDialogSchedule();
                     }}
