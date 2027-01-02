@@ -356,6 +356,9 @@ importers:
       '@types/html-to-text':
         specifier: ^9.0.4
         version: 9.0.4
+      '@types/mailparser':
+        specifier: ^3.4.5
+        version: 3.4.6
       '@types/mime-types':
         specifier: ^2.1.4
         version: 2.1.4
@@ -392,6 +395,9 @@ importers:
       eslint-config-next:
         specifier: ^15.5.18
         version: 15.5.20(eslint@8.57.1)(typescript@5.9.3)
+      mailparser:
+        specifier: ^3.14.3
+        version: 3.14.3
       postcss:
         specifier: 8.5.30
         version: 8.5.30
